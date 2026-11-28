@@ -240,8 +240,9 @@ a specification. [`PRODUCT_SPECIFICATION.md`](../PRODUCT_SPECIFICATION.md) says,
 numbered lines, what git-dupe does, the guarantees it keeps, and what it never does;
 [`TECHNICAL_SPECIFICATION.md`](../TECHNICAL_SPECIFICATION.md) says how each guarantee
 holds. The code follows both, and a change of behavior amends the specification first.
-The scenario suite, the specification's own `Done when` among it, runs on every push on
-Linux, on an Apple silicon Mac, on an Intel Mac, and on Windows Server, under Git 2.43.0
+The scenario suite, the specification's own `Done when` among it, runs on pushes to `main`
+and on pull requests on x86-64 and ARM64 Linux, on an Apple silicon Mac, on an Intel Mac,
+and on Windows Server, under Git 2.43.0
 and 2.56.0, the oldest and the newest release it lists
 ([CI](https://github.com/BrianWeiHaoMa/git-dupe/actions/workflows/ci.yml)), all but
 its timing of six commands among 100,000 files, which a shared runner decides as much

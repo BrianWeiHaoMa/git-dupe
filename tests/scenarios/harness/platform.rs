@@ -30,9 +30,10 @@ pub use windows::*;
 mod windows;
 
 /// What `uname -s` and `uname -m` print on machines no release archive is built for (F1,
-/// N10, P3): Linux on 64-bit Arm, and an operating system git-dupe does not run on.
+/// N10, P3): an unsupported Linux architecture, and an operating system git-dupe does not
+/// run on.
 pub const MACHINES_WITHOUT_AN_ARCHIVE: [(&str, &str); 2] =
-    [("Linux", "aarch64"), ("FreeBSD", "amd64")];
+    [("Linux", "riscv64"), ("FreeBSD", "amd64")];
 
 /// `path` as Git spells it, for a comparison with a path Git printed or a git-dupe line
 /// named, or for a file Git reads: `/` for every separator, the drive letter as the path
@@ -118,11 +119,17 @@ mod unix {
     }
 
     /// The target the release executable is built for, where it is not the host's: on x86-64
-    /// Linux the static one, for which the scenarios' git-dupe is built too; none on another
-    /// Linux, for which no archive is made (P3, N10).
+    /// and ARM64 Linux the static musl one, for which the scenarios' git-dupe is built too;
+    /// none on another Linux, for which no archive is made (P3, N10).
     #[cfg(target_os = "linux")]
     pub fn release_target() -> Option<&'static str> {
-        cfg!(target_arch = "x86_64").then_some("x86_64-unknown-linux-musl")
+        if cfg!(target_arch = "x86_64") {
+            Some("x86_64-unknown-linux-musl")
+        } else if cfg!(target_arch = "aarch64") {
+            Some("aarch64-unknown-linux-musl")
+        } else {
+            None
+        }
     }
 
     /// The target the release executable is built for, where it is not the host's: none on

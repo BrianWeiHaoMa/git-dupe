@@ -4,7 +4,7 @@
 # CHANGELOG.md has the version's section (`check`). Then the checks of ci.yml run on a
 # runner of each platform and architecture a release ships for, and each runner's
 # `release_archive` scenarios make its archive (`build`). The Release is published only
-# when every runner's checks passed, with the four archives, their checksums, and that
+# when every runner's checks passed, with the five archives, their checksums, and that
 # section as its notes (`publish`).
 name: Release
 
@@ -125,6 +125,11 @@ jobs:
             suffix: linux-x86_64
             extension: tar
             target: x86_64-unknown-linux-musl
+            timeout: 60
+          - runner: ubuntu-24.04-arm
+            suffix: linux-aarch64
+            extension: tar
+            target: aarch64-unknown-linux-musl
             timeout: 60
           # A macOS runner is slower, the Intel one most, and builds the two Git
           # releases itself on a cache miss.
@@ -249,7 +254,7 @@ jobs:
             ${{ steps.archive.outputs.directory }}/git-dupe-${{ env.VERSION }}-${{ matrix.suffix }}.${{ matrix.extension }}.sha256
           if-no-files-found: error
 
-  # Runs only when every build passed, and publishes the eight files in one command, so
+  # Runs only when every build passed, and publishes the ten files in one command, so
   # that a Release never holds fewer; the loop names each archive, never a glob, so that
   # one made under a wrong name is not published.
   publish:
@@ -279,7 +284,7 @@ jobs:
         run: |
           cd release
           files=()
-          for suffix in linux-x86_64.tar macos-arm64.tar macos-x86_64.tar windows-x86_64.zip; do
+          for suffix in linux-x86_64.tar linux-aarch64.tar macos-arm64.tar macos-x86_64.tar windows-x86_64.zip; do
             archive=git-dupe-$VERSION-$suffix
             shasum -a 256 -c "$archive.sha256"
             files+=("$archive" "$archive.sha256")

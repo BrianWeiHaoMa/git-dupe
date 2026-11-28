@@ -8,7 +8,21 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+### Added
+
+- Releases now ship a static ARM64 Linux archive,
+  `git-dupe-<version>-linux-aarch64.tar` (built for `aarch64-unknown-linux-musl` on
+  `ubuntu-24.04-arm`), and `install.sh` selects it on `Linux aarch64` and `Linux arm64`.
+
 ### Changed
+
+- `install.sh` and `install.ps1` now warn on stderr (keeping exit status 0 and changing
+  no user setting) when another `git-dupe` on `PATH` shadows the installed executable,
+  naming both paths.
+- `install.sh` run under Windows Git Bash, MSYS, or Cygwin (`MINGW*`, `MSYS*`,
+  `CYGWIN*`) now exits 1 before contacting the release server, naming the PowerShell
+  `install.ps1` one-liner and `docs/install.md#on-windows` instead of saying no release
+  is built for the machine.
 
 - The worktree hand-back hint after a `git dupe push` that exits 1 into another
   worktree's private repository now covers pushes with refspecs (`origin main`, `origin

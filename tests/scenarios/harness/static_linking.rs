@@ -1,9 +1,10 @@
 //! What a Linux executable asks of the machine it runs on before its own code runs, read
 //! from its ELF headers (P3): the program interpreter its `PT_INTERP` segment names, and the
 //! shared libraries its dynamic section's `DT_NEEDED` entries name. A static executable,
-//! `static-pie` as Rust links one for `x86_64-unknown-linux-musl`, keeps a dynamic section
-//! for its own relocation and names neither. Reads the 64-bit little-endian ELF file an
-//! x86-64 Linux build makes, and panics on any other.
+//! `static-pie` as Rust links one for `x86_64-unknown-linux-musl` or
+//! `aarch64-unknown-linux-musl`, keeps a dynamic section for its own relocation and names
+//! neither. Reads the 64-bit little-endian ELF file an x86-64 or ARM64 Linux build makes,
+//! and panics on any other.
 
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;

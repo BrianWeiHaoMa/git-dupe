@@ -17,7 +17,7 @@ codes.
 
 ## Install
 
-On x86-64 Linux or on macOS, with Git 2.43.0 or newer, below 3.0.0:
+On x86-64 or ARM64 Linux, or on macOS, with Git 2.43.0 or newer, below 3.0.0:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh | sh

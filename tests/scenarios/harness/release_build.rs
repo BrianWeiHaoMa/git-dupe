@@ -1,6 +1,6 @@
 //! This package built for the release's target: the target the platform module names where
-//! the release's is not the host's, on Linux the static `x86_64-unknown-linux-musl`, else
-//! the host's (P3). Its release-profile build is what the archive packs
+//! the release's is not the host's, on Linux the static `x86_64-unknown-linux-musl` or
+//! `aarch64-unknown-linux-musl`, else the host's (P3). Its release-profile build is what
 //! (`release_archive.rs`); its build in the profile `cargo test` builds is the git-dupe every
 //! scenario runs, so that on Linux the scenarios run the build the archive packs. Each is
 //! read from Cargo's messages, never from a path guessed at.

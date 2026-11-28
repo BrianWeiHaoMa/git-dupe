@@ -50,15 +50,20 @@ fn archive_name() -> String {
     text(Path::new(made.path.file_name().unwrap())).to_owned()
 }
 
-/// An archive and its `.sha256`, which names it by its bare name, as a release publishes
-/// them.
-fn published(archive: Vec<u8>) -> Vec<(String, Vec<u8>)> {
-    let name = archive_name();
+/// An archive and its `.sha256`, which names `name` by its bare name, as a release
+/// publishes them.
+fn published_as(name: String, archive: Vec<u8>) -> Vec<(String, Vec<u8>)> {
     let digest = format!("{}  {name}\n", hex_digest(&archive));
     vec![
         (format!("{name}.sha256"), digest.into_bytes()),
         (name, archive),
     ]
+}
+
+/// An archive and its `.sha256`, which names it by its bare name, as a release publishes
+/// them.
+fn published(archive: Vec<u8>) -> Vec<(String, Vec<u8>)> {
+    published_as(archive_name(), archive)
 }
 
 /// A stand-in whose latest release holds the archive this check command made.
@@ -106,14 +111,18 @@ struct Install<'s> {
 
 impl<'s> Install<'s> {
     fn of(s: &'s Scenario) -> Install<'s> {
+        Install::under(s, s.dir())
+    }
+
+    fn under(s: &'s Scenario, directory: &Path) -> Install<'s> {
         let install = Install {
             s,
-            home: s.dir().join("home"),
-            temporary: s.dir().join("temporary"),
-            elsewhere: s.dir().join("elsewhere"),
+            home: directory.join("home"),
+            temporary: directory.join("temporary"),
+            elsewhere: directory.join("elsewhere"),
         };
-        fs::create_dir(&install.temporary).unwrap();
-        fs::create_dir(&install.elsewhere).unwrap();
+        fs::create_dir_all(&install.temporary).unwrap();
+        fs::create_dir_all(&install.elsewhere).unwrap();
         install
     }
 
@@ -132,6 +141,7 @@ impl<'s> Install<'s> {
             .program("sh", shell)
             .input(script)
             .from(&self.elsewhere)
+            .variable("HOME", &self.home)
             .variable("PATH", path)
             .variable("TMPDIR", &self.temporary)
             .variable("GIT_DUPE_RELEASES_URL", site.base())
@@ -462,5 +472,195 @@ fn an_older_git_on_path_is_named_in_a_warning_and_the_install_goes_on() {
             said.contains("warning") && said.contains("2.39.5") && said.contains("2.43.0"),
             "{output:?}"
         );
+    });
+}
+
+/// On ARM64 Linux (`uname -m` printing `aarch64`, or `arm64` in containers that report it),
+/// `install.sh` downloads `git-dupe-<version>-linux-aarch64.tar` and its `.sha256` (P3).
+#[test]
+fn linux_arm64_requests_the_linux_aarch64_archive() {
+    if !the_script_runs_here("Linux arm64 archive selection") {
+        return;
+    }
+    let archive = fs::read(&release_archive().path).unwrap();
+    let name = format!("git-dupe-{}-linux-aarch64.tar", env!("CARGO_PKG_VERSION"));
+    let base = format!("/releases/download/{}", tag());
+    under_each_release(|s| {
+        for machine in ["aarch64", "arm64"] {
+            let install = Install::under(s, &s.dir().join(machine));
+            let stand_ins = s.dir().join(format!("uname-{machine}"));
+            let uname = format!(
+                "#!/bin/sh\ncase $1 in\n-s) echo Linux ;;\n-m) echo {machine} ;;\n*) exit 1 ;;\nesac\n"
+            );
+            write_executable(s, &stand_ins.join("uname"), uname.as_bytes());
+            let site = ReleaseSite::serving(&tag(), published_as(name.clone(), archive.clone()));
+            let output = install.pasted(&site, &path_for_an_install(s, &[&stand_ins]), &[]);
+            install.installed(&output);
+            assert_eq!(
+                paths_asked(&site),
+                [
+                    "/releases/latest".to_owned(),
+                    format!("/releases/tag/{}", tag()),
+                    format!("{base}/{name}"),
+                    format!("{base}/{name}.sha256"),
+                ],
+                "Linux {machine}: {output:?}"
+            );
+        }
+    });
+}
+
+/// Under Windows Git Bash, MSYS, or Cygwin (`MINGW*`, `MSYS*`, `CYGWIN*`), `install.sh`
+/// refuses before contacting the release server and directs the reader to `install.ps1` and
+/// `docs/install.md#on-windows` instead of claiming no release exists.
+#[test]
+fn windows_posix_shells_are_directed_to_install_ps1_before_anything_is_asked() {
+    if !the_script_runs_here("Windows POSIX shells") {
+        return;
+    }
+    let powershell =
+        "irm https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.ps1 | iex";
+    under_each_release(|s| {
+        for (system, machine) in [
+            ("MINGW64_NT-10.0-26300", "x86_64"),
+            ("MSYS_NT-10.0-26300", "x86_64"),
+            ("CYGWIN_NT-10.0-26300", "x86_64"),
+        ] {
+            let install = Install::under(s, &s.dir().join(system));
+            let stand_ins = s.dir().join(format!("uname-{system}"));
+            let uname = format!(
+                "#!/bin/sh\ncase $1 in\n-s) echo {system} ;;\n-m) echo {machine} ;;\n*) exit 1 ;;\nesac\n"
+            );
+            write_executable(s, &stand_ins.join("uname"), uname.as_bytes());
+            let site = site_of_the_release();
+            let output = install.pasted(&site, &path_for_an_install(s, &[&stand_ins]), &[]);
+            assert_eq!(output.end, End::Code(1), "{output:?}");
+            install.nothing_installed(&output);
+            assert_eq!(site.asked(), Vec::<String>::new(), "{output:?}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            for named in [system, powershell, "docs/install.md#on-windows"] {
+                assert!(said.contains(named), "{named:?} is not in: {output:?}");
+            }
+            assert!(
+                !said.contains("no release of git-dupe is built"),
+                "{output:?}"
+            );
+        }
+
+        // Even with no download or hashing tools on PATH (only uname), the Windows POSIX
+        // refusal still triggers before checking for curl, tar, mktemp, or shasum.
+        let minimal = Install::under(s, &s.dir().join("minimal-mingw"));
+        let stand_ins = s.dir().join("uname-MINGW64_NT-10.0-26300");
+        let site = site_of_the_release();
+        let script = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh")).unwrap();
+        let output = s
+            .program("/bin/sh", [] as [&str; 0])
+            .input(&script)
+            .from(&minimal.elsewhere)
+            .variable("HOME", &minimal.home)
+            .variable("PATH", &stand_ins)
+            .variable("TMPDIR", &minimal.temporary)
+            .variable("GIT_DUPE_RELEASES_URL", site.base())
+            .run();
+        assert_eq!(output.end, End::Code(1), "{output:?}");
+        minimal.nothing_installed(&output);
+        assert_eq!(site.asked(), Vec::<String>::new(), "{output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        for named in [powershell, "docs/install.md#on-windows"] {
+            assert!(said.contains(named), "{named:?} is not in: {output:?}");
+        }
+    });
+}
+
+/// When another `git-dupe` on `PATH` shadows `~/.local/bin/git-dupe` — whether `~/.local/bin`
+/// comes later on `PATH` or is absent from `PATH` — the install succeeds and warns naming
+/// both executables; when `~/.local/bin/git-dupe` is the resolved executable (including via a
+/// trailing `/` on `PATH` or a symlink to it), no shadow warning prints.
+#[test]
+fn an_earlier_git_dupe_on_path_is_named_in_a_warning_without_false_warnings() {
+    if !the_script_runs_here("an earlier git-dupe on PATH") {
+        return;
+    }
+    under_each_release(|s| {
+        let site = site_of_the_release();
+        let earlier = s.dir().join("earlier-bin");
+        let earlier_exe = earlier.join("git-dupe");
+        write_executable(
+            s,
+            &earlier_exe,
+            b"#!/bin/sh\necho 'git-dupe version 0.1.0'\n",
+        );
+
+        // Earlier on PATH ahead of ~/.local/bin.
+        let ahead = Install::under(s, &s.dir().join("ahead"));
+        let output = ahead.pasted(
+            &site,
+            &path_for_an_install(s, &[&earlier, &ahead.bin()]),
+            &[],
+        );
+        ahead.installed(&output);
+        let said = String::from_utf8_lossy(&output.stderr);
+        for named in [
+            "install.sh: warning:",
+            text(&earlier_exe),
+            text(&ahead.bin().join("git-dupe")),
+        ] {
+            assert!(said.contains(named), "{named:?} is not in: {output:?}");
+        }
+
+        // ~/.local/bin absent from PATH while another git-dupe is on PATH.
+        let absent = Install::under(s, &s.dir().join("absent"));
+        let output = absent.pasted(&site, &path_for_an_install(s, &[&earlier]), &[]);
+        absent.installed(&output);
+        let said = String::from_utf8_lossy(&output.stderr);
+        for named in [
+            "install.sh: warning:",
+            text(&earlier_exe),
+            text(&absent.bin().join("git-dupe")),
+        ] {
+            assert!(said.contains(named), "{named:?} is not in: {output:?}");
+        }
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("export PATH="),
+            "{output:?}"
+        );
+
+        // ~/.local/bin on PATH with a trailing slash: same file, no warning.
+        let trailing = Install::under(s, &s.dir().join("trailing"));
+        let with_slash = PathBuf::from(format!("{}/", text(&trailing.bin())));
+        let output = trailing.pasted(&site, &path_for_an_install(s, &[&with_slash]), &[]);
+        trailing.installed(&output);
+        assert!(output.stderr.is_empty(), "{output:?}");
+
+        // A symlink earlier on PATH pointing to ~/.local/bin/git-dupe: same file, no warning.
+        let linked = Install::under(s, &s.dir().join("linked"));
+        let link_dir = s.dir().join("link-bin");
+        fs::create_dir(&link_dir).unwrap();
+        symlink(linked.bin().join("git-dupe"), link_dir.join("git-dupe")).unwrap();
+        let output = linked.pasted(
+            &site,
+            &path_for_an_install(s, &[&link_dir, &linked.bin()]),
+            &[],
+        );
+        linked.installed(&output);
+        assert!(output.stderr.is_empty(), "{output:?}");
+
+        // A relative PATH entry with CDPATH set still resolves to ~/.local/bin/git-dupe
+        // without a false shadow warning from `cd` printing the matched directory.
+        let relative = Install::under(s, &s.dir().join("relative-cdpath"));
+        fs::create_dir_all(&relative.home).unwrap();
+        let script = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh")).unwrap();
+        let output = s
+            .program("sh", [] as [&str; 0])
+            .input(&script)
+            .from(&relative.home)
+            .variable("HOME", &relative.home)
+            .variable("CDPATH", &relative.home)
+            .variable("PATH", path_for_an_install(s, &[Path::new(".local/bin")]))
+            .variable("TMPDIR", &relative.temporary)
+            .variable("GIT_DUPE_RELEASES_URL", site.base())
+            .run();
+        relative.installed(&output);
+        assert!(output.stderr.is_empty(), "{output:?}");
     });
 }

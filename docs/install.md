@@ -9,7 +9,7 @@ section, [On Windows](#on-windows); the sections before it are for Linux and mac
 
 ## With the install script
 
-On x86-64 Linux and on macOS, paste:
+On x86-64 or ARM64 Linux, and on macOS, paste:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh | sh
@@ -33,9 +33,11 @@ When `~/.local/bin` is not on `PATH`, as on macOS by default, the script ends wi
 line to add to your shell's startup file; `man git-dupe` finds the page through the same
 entry. On a machine no archive is built for, or where the downloaded executable does not
 run, as on a Mac older than its archive's macOS below, the script says so and installs
-nothing: install [from source](#from-source) there. It also warns, and installs
-all the same, when the Git on `PATH` is missing or outside the versions git-dupe
-supports.
+nothing: install [from source](#from-source) there. Run under Windows Git Bash, MSYS, or
+Cygwin, it stops and points to `install.ps1` and [On Windows](#on-windows) instead. It
+also warns, and installs all the same, when another `git-dupe` on `PATH` shadows the
+installed executable, or when the Git on `PATH` is missing or outside the versions
+git-dupe supports.
 
 ## From a release, by hand
 
@@ -60,13 +62,15 @@ in its own directory.
 
 A release has one archive for each kind of machine, its executable built and checked on
 that kind of machine, the Macs' on macOS 26 and Windows's on Windows Server 2025. The
-Linux executable is linked statically, built for `x86_64-unknown-linux-musl`, and needs
-no C library on the machine, so it starts on an older distribution, as Debian 12,
-Ubuntu 22.04, or RHEL 9, and in the container images built on one:
+Linux executables are linked statically, built for `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`, and need no C library on the machine, so they start on an
+older distribution, as Debian 12, Ubuntu 22.04, or RHEL 9, and in the container images
+built on one:
 
 | Archive | For |
 |---|---|
 | `git-dupe-<version>-linux-x86_64.tar` | x86-64 Linux, whatever C library it has |
+| `git-dupe-<version>-linux-aarch64.tar` | ARM64 Linux, whatever C library it has |
 | `git-dupe-<version>-macos-arm64.tar` | a Mac with Apple silicon, on macOS 11.0 or newer |
 | `git-dupe-<version>-macos-x86_64.tar` | an Intel Mac, on macOS 10.12 or newer |
 | `git-dupe-<version>-windows-x86_64.zip` | x86-64 Windows 11 |
@@ -126,8 +130,9 @@ and says so, and the next run, once that one has ended, removes it.
 
 The script changes no setting of yours. When `~\.local\bin` is not on `PATH` it prints
 two lines and runs neither: one that adds the directory for this session, and one to run
-once for every new shell. It also warns, and installs all the same, when the Git on
-`PATH` is missing or older than 2.43.0.
+once for every new shell. It also warns, and installs all the same, when another
+`git-dupe` on `PATH` shadows the installed executable, or when the Git on `PATH` is
+missing or older than 2.43.0.
 
 By hand, download the zip from the
 [releases](https://github.com/BrianWeiHaoMa/git-dupe/releases) and, in its directory,

@@ -169,6 +169,20 @@ function Install-GitDupeFile([string]$From, [string]$Target) {
     }
 }
 
+# A warning only: another git-dupe on PATH will run in place of what was just installed.
+function Test-GitDupeShadow([string]$Target) {
+    $found = Get-Command git-dupe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $found -or -not $found.Source) {
+        return
+    }
+    $foundPath = [IO.Path]::GetFullPath($found.Source)
+    $targetPath = [IO.Path]::GetFullPath($Target)
+    if (-not [String]::Equals($foundPath, $targetPath, [StringComparison]::OrdinalIgnoreCase)) {
+        $bin = Split-Path -Parent $Target
+        [Console]::Error.WriteLine("install.ps1: warning: $foundPath on PATH shadows $Target; remove it or put $bin earlier on PATH so 'git dupe' runs the installed version.")
+    }
+}
+
 # A warning only: the executable installs the same whatever Git is on PATH.
 function Test-GitDupeGit {
     $wanted = 'git-dupe needs Git 2.43.0 or newer, below 3.0.0'
@@ -195,7 +209,7 @@ function Write-GitDupeReport([string]$Target, [bool]$Aside) {
         Write-GitDupeLine "The earlier executable still runs, as $Target.old, which the next run removes."
     }
     $bin = Split-Path -Parent $Target
-    $onPath = ($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains $bin
+    $onPath = ($env:Path -split ';' | ForEach-Object { $_.Replace('/', '\').TrimEnd('\') }) -contains $bin.Replace('/', '\').TrimEnd('\')
     if (-not $onPath) {
         Write-GitDupeLine ''
         Write-GitDupeLine "Add $bin to PATH, where Git looks for git-dupe: it is not on PATH now. This line adds it for this session:"
@@ -203,6 +217,7 @@ function Write-GitDupeReport([string]$Target, [bool]$Aside) {
         Write-GitDupeLine 'and this one, run once, for every new shell:'
         Write-GitDupeLine "    [Environment]::SetEnvironmentVariable('Path', `"`$HOME\.local\bin;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
     }
+    Test-GitDupeShadow $Target
     Test-GitDupeGit
 }
 

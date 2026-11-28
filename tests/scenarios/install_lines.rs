@@ -140,6 +140,7 @@ fn the_scripts_name_this_repository_and_sections_the_install_page_holds() {
                 .collect()
         })
         .collect();
+    let powershell_raw = raw_address("install.ps1");
     for name in ["install.sh", "install.ps1"] {
         let script = repository_text(name);
         let raw = raw_address(name);
@@ -160,8 +161,20 @@ fn the_scripts_name_this_repository_and_sections_the_install_page_holds() {
             addresses.contains(&format!("{REPOSITORY}/releases").as_str()),
             "{name} does not name {REPOSITORY}/releases: {addresses:?}"
         );
+        if name == "install.sh" {
+            assert!(
+                script.contains(&pasted_powershell_line()),
+                "install.sh does not name PowerShell's pasted line"
+            );
+            assert!(
+                addresses.contains(
+                    &format!("{REPOSITORY}/blob/main/docs/install.md#on-windows").as_str()
+                ),
+                "install.sh does not name docs/install.md#on-windows: {addresses:?}"
+            );
+        }
         for address in addresses {
-            if address == raw {
+            if address == raw || (name == "install.sh" && address == powershell_raw) {
                 continue;
             }
             assert!(

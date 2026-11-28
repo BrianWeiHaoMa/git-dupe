@@ -163,8 +163,8 @@ fn the_archive_holds_exactly_the_release_executable_its_page_and_the_install_not
 }
 
 /// Where the release's executable is built for a target of its own, on Linux the static
-/// `x86_64-unknown-linux-musl`, the one the archive packs and the one every scenario ran are
-/// both of it (P3): neither names a program interpreter or a shared library, so that the
+/// `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, the one the archive packs
+/// and the one every scenario ran are both of it (P3): neither names a program interpreter
 /// archive starts on a machine whatever its C library holds, and holds a build the checks
 /// ran, whatever target `cargo test` was given. Elsewhere the host's build is the
 /// release's: Windows's C runtime is the zip's check, and a macOS program links the

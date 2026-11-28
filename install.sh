@@ -10,8 +10,8 @@
 # SHA-256 digest, unpacks it, and runs the executable once; only then does it place each
 # file, by a rename, so that an interrupted run leaves each file as it was or as
 # installed, and running it again completes the install. Every failure before that
-# installs nothing. It runs under any POSIX sh on x86-64 Linux and on macOS and needs
-# curl, tar, uname, mktemp, and shasum or sha256sum. It never reads standard input,
+# installs nothing. It runs under any POSIX sh on x86-64 and ARM64 Linux and on macOS
+# and needs curl, tar, uname, mktemp, and shasum or sha256sum. It never reads standard
 # which holds this script when it is piped, and writes nothing else outside a temporary
 # directory it removes.
 #
@@ -44,11 +44,14 @@ clean_up() {
   if [ -n "$staged" ]; then rm -f "$staged" || :; fi
 }
 
-need() {
+need_tools() {
   for tool in "$@"; do
     command -v "$tool" >/dev/null 2>&1 ||
       fail "$tool is not on PATH, and installing git-dupe needs it; nothing was installed."
   done
+}
+
+need_hash() {
   if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
     fail "neither shasum nor sha256sum is on PATH, and checking the download needs one; nothing was installed."
   fi
@@ -65,8 +68,12 @@ archive_suffix() {
   machine=$(uname -m) || fail "uname -m failed; nothing was installed."
   case "$system $machine" in
     'Linux x86_64') suffix=linux-x86_64 ;;
+    'Linux aarch64' | 'Linux arm64') suffix=linux-aarch64 ;;
     'Darwin arm64') suffix=macos-arm64 ;;
     'Darwin x86_64') suffix=macos-x86_64 ;;
+    MINGW* | MSYS* | CYGWIN*)
+      fail "install.sh is for Linux and macOS, not Windows ($system $machine); in PowerShell, run: $windows_pasted (see $on_windows). Nothing was installed."
+      ;;
     *) fail "no release of git-dupe is built for $system $machine, as uname -s and uname -m name this machine; install it from source instead, as $from_source says. Nothing was installed." ;;
   esac
 }
@@ -177,6 +184,62 @@ install_files() {
   place "$unpacked/git-dupe.1" "$man1" git-dupe.1 644
 }
 
+# Canonicalizes $1 as far as POSIX sh (and readlink for symlink files) can:
+# resolves parent directory symlinks, trailing or repeated slashes, and symlink targets.
+canonical_path() {
+  path=$1
+  hops=0
+  while :; do
+    case $path in
+      */*)
+        dir=${path%/*}
+        base=${path##*/}
+        [ -n "$dir" ] || dir=/
+        ;;
+      *)
+        dir=.
+        base=$path
+        ;;
+    esac
+    dir=$(unset CDPATH; cd -P -- "$dir" >/dev/null 2>&1 && pwd -P) || {
+      printf '%s\n' "$path"
+      return 0
+    }
+    case $dir in
+      /) path=/$base ;;
+      *) path=$dir/$base ;;
+    esac
+    if [ ! -L "$path" ] || [ "$hops" -ge 20 ] || ! command -v readlink >/dev/null 2>&1; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+    target=$(readlink "$path" 2>/dev/null) || {
+      printf '%s\n' "$path"
+      return 0
+    }
+    case $target in
+      /*) path=$target ;;
+      *)
+        case $dir in
+          /) path=/$target ;;
+          *) path=$dir/$target ;;
+        esac
+        ;;
+    esac
+    hops=$((hops + 1))
+  done
+}
+
+# A warning only: another git-dupe on PATH will run in place of what was just installed.
+check_shadow() {
+  installed=$bin/git-dupe
+  found=$(command -v git-dupe 2>/dev/null) || return 0
+  [ -n "$found" ] || return 0
+  if [ "$(canonical_path "$found")" != "$(canonical_path "$installed")" ]; then
+    warn "$found on PATH shadows $installed; remove it or put $bin earlier on PATH so 'git dupe' runs the installed version."
+  fi
+}
+
 # A warning only: the executable installs the same whatever Git is on PATH.
 check_git() {
   wanted="git-dupe needs Git 2.43.0 or newer, below 3.0.0"
@@ -211,6 +274,7 @@ report() {
       say "    export PATH=\"\$HOME/.local/bin:\$PATH\""
       ;;
   esac
+  check_shadow
   check_git
 }
 
@@ -219,11 +283,15 @@ main() {
   releases=${GIT_DUPE_RELEASES_URL:-https://github.com/BrianWeiHaoMa/git-dupe/releases}
   releases=${releases%/}
   from_source=https://github.com/BrianWeiHaoMa/git-dupe/blob/main/docs/install.md#from-source
+  on_windows=https://github.com/BrianWeiHaoMa/git-dupe/blob/main/docs/install.md#on-windows
+  windows_pasted='irm https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.ps1 | iex'
   work=
   staged=
-  need uname curl tar mktemp
-  if [ -z "${HOME:-}" ]; then fail "HOME is not set; nothing was installed."; fi
+  need_tools uname
   archive_suffix
+  need_tools curl tar mktemp
+  need_hash
+  if [ -z "${HOME:-}" ]; then fail "HOME is not set; nothing was installed."; fi
   # Over HTTPS, no redirect may lead to plain HTTP.
   case $releases in
     https://*) protocols='=https' ;;

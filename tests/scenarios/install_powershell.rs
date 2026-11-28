@@ -661,3 +661,60 @@ fn the_session_goes_on_as_it_was() {
         );
     });
 }
+
+/// When another `git-dupe.exe` on `Path` shadows `~\.local\bin\git-dupe.exe` — whether
+/// `~\.local\bin` comes later on `Path` or is absent from `Path` — the install succeeds,
+/// leaves `HKCU\Environment` untouched, and warns naming both paths; upgrading in place with
+/// `~\.local\bin` first on `Path` (including differing case or a trailing `\`) prints no
+/// shadow warning (L4, P3).
+#[test]
+fn an_earlier_git_dupe_on_path_is_named_in_a_warning_without_false_warnings() {
+    if !the_script_runs_here("an earlier git-dupe on PATH") {
+        return;
+    }
+    let release_exe = fs::read(&release_archive().executable).unwrap();
+    under_each_release(|s| {
+        let site = site_of_the_release();
+        let earlier = s.dir().join("earlier-bin");
+        fs::create_dir(&earlier).unwrap();
+        let earlier_exe = earlier.join("git-dupe.exe");
+        fs::write(&earlier_exe, &release_exe).unwrap();
+
+        // Earlier on Path ahead of ~\.local\bin.
+        let ahead = Install::under(s, &s.dir().join("ahead"));
+        let output = ahead.pasted(&site, &path_for_an_install(s, &[&earlier, &ahead.bin()]));
+        ahead.installed(&output);
+        let complaint = said(&output.stderr);
+        for named in [
+            "install.ps1: warning:",
+            text(&earlier_exe),
+            text(&ahead.executable()),
+        ] {
+            assert!(complaint.contains(named), "{named:?} is not in: {output:?}");
+        }
+
+        // ~\.local\bin absent from Path while another git-dupe.exe is on Path.
+        let absent = Install::under(s, &s.dir().join("absent"));
+        let output = absent.pasted(&site, &path_for_an_install(s, &[&earlier]));
+        absent.installed(&output);
+        let complaint = said(&output.stderr);
+        for named in [
+            "install.ps1: warning:",
+            text(&earlier_exe),
+            text(&absent.executable()),
+        ] {
+            assert!(complaint.contains(named), "{named:?} is not in: {output:?}");
+        }
+        assert!(said(&output.stdout).contains("$env:Path ="), "{output:?}");
+
+        // Upgrading in place with ~\.local\bin first on Path, differing case and trailing `\`.
+        let same = Install::under(s, &s.dir().join("same"));
+        fs::create_dir_all(same.bin()).unwrap();
+        fs::write(same.executable(), b"an earlier executable").unwrap();
+        let varied = PathBuf::from(format!(r"{}\", text(&same.bin()).to_lowercase()));
+        let output = same.pasted(&site, &path_for_an_install(s, &[&varied]));
+        same.installed(&output);
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(!said(&output.stdout).contains("$env:Path"), "{output:?}");
+    });
+}

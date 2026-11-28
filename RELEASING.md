@@ -16,12 +16,13 @@ it has another name, read that name for `main` in them (`Set once`, below).
 - **The tag** is an annotated tag `v<version>` on a commit of the default branch,
   `main`.
 - **The GitHub Release** of that tag is titled with the tag. Its notes are the version's
-  section of [`CHANGELOG.md`](CHANGELOG.md), and its eight files are four archives, each
+  section of [`CHANGELOG.md`](CHANGELOG.md), and its ten files are five archives, each
   with a `.sha256` beside it:
 
   | Archive | Made on the workflow's runner | Its executable runs on |
   |---|---|---|
   | `git-dupe-<version>-linux-x86_64.tar` | `ubuntu-24.04` | x86-64 Linux, whatever C library it has |
+  | `git-dupe-<version>-linux-aarch64.tar` | `ubuntu-24.04-arm` | ARM64 Linux, whatever C library it has |
   | `git-dupe-<version>-macos-arm64.tar` | `macos-26` | macOS 11.0 or newer on Apple silicon |
   | `git-dupe-<version>-macos-x86_64.tar` | `macos-26-intel` | macOS 10.12 or newer on Intel |
   | `git-dupe-<version>-windows-x86_64.zip` | `windows-2025` | Windows 11 on x86-64 |
@@ -33,11 +34,11 @@ it has another name, read that name for `main` in them (`Set once`, below).
   and the zip `git-dupe.exe`, built with the C runtime linked in by `.cargo/config.toml`,
   and [`INSTALL-windows.txt`](INSTALL-windows.txt), with no page. It is made only by the
   scenarios of `release_archive`, which build it from the source into `target/release/`,
-  on Linux `target/x86_64-unknown-linux-musl/release/`, and check what it holds, whether `cargo test --test scenarios release_archive` runs
+  on Linux `target/<arch>-unknown-linux-musl/release/`, and check what it holds, whether `cargo test --test scenarios release_archive` runs
   them or a wider check does, on a machine of its platform and architecture; it is never packed by
-  hand or built for another machine. The Linux executable is built for
-  `x86_64-unknown-linux-musl`, which Rust links statically, so that it needs no C library
-  where it runs and the runner image sets no floor; every scenario there runs git-dupe
+  hand or built for another machine. The Linux executables are built for
+  `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, which Rust links statically, so that they need no C library
+  where they run and the runner image sets no floor; every scenario there runs git-dupe
   built for that target too, in the profile `cargo test` builds, so that the checks run
   the target the archive holds (`Checks` in [`CONTRIBUTING.md`](CONTRIBUTING.md)). A macOS executable runs on the macOS releases the pinned Rust toolchain supports
   for its architecture, 11.0 on Apple silicon and 10.12 on Intel. Windows has no floor
@@ -52,9 +53,9 @@ which makes the Release. Before it checks or publishes anything, it refuses a ta
 is not `v` followed by `Cargo.toml`'s version, a `Cargo.lock` that names another version,
 a tag that is not annotated, a tag whose commit is not on the default branch, and a
 `CHANGELOG.md` without the version's section. Then it runs the checks
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on each of the four runners,
-whose `release_archive` scenarios make that runner's archive, and publishes the eight files
-only when the checks passed on all four.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on each of the five runners,
+whose `release_archive` scenarios make that runner's archive, and publishes the ten files
+only when the checks passed on all five.
 
 ## Which number to raise
 
@@ -208,13 +209,13 @@ Both are pushed, or neither. The branch runs `ci.yml`; the tag runs `release.yml
 Open `https://github.com/BrianWeiHaoMa/git-dupe/actions/workflows/release.yml` and the
 run for `v<version>`. When it passes, the Release is at
 `https://github.com/BrianWeiHaoMa/git-dupe/releases/tag/v<version>`, with its notes and
-its eight files. Download them into one directory and check them there:
+its ten files. Download them into one directory and check them there:
 
 ```console
 $ shasum -a 256 -c git-dupe-<version>-*.sha256
 ```
 
-It prints `git-dupe-<version>-<platform>-<architecture>.tar: OK` for each of the three tars
+It prints `git-dupe-<version>-<platform>-<architecture>.tar: OK` for each of the four tars
 and `git-dupe-<version>-windows-x86_64.zip: OK` for the zip.
 
 ## When the release workflow fails
@@ -240,13 +241,14 @@ The log of the run names the step and why.
 - **The workflow cannot run or cannot publish**, as when GitHub Actions is unavailable:
   make the Release by hand, from the tagged commit, with each archive made on a machine
   of its platform and architecture: an x86-64 Linux machine with the target
-  `x86_64-unknown-linux-musl` installed, a Mac with Apple silicon, an Intel Mac, and an
+  `x86_64-unknown-linux-musl` installed, an ARM64 Linux machine with the target
+  `aarch64-unknown-linux-musl` installed, a Mac with Apple silicon, an Intel Mac, and an
   x86-64 Windows Server machine, each after the checks of step 5 passed on it, the
   Windows Server machine after `cargo test --test scenarios -- --skip scale` under the
   oldest and the newest listed release, and on a Mac with `MACOSX_DEPLOYMENT_TARGET`
   unset, so that each executable runs where the workflow's would. On each, with
   `<platform>-<architecture>.<extension>` the archive's, `linux-x86_64.tar`,
-  `macos-arm64.tar`, `macos-x86_64.tar`, or `windows-x86_64.zip`:
+  `linux-aarch64.tar`, `macos-arm64.tar`, `macos-x86_64.tar`, or `windows-x86_64.zip`:
 
   ```console
   $ git switch --detach v<version>
@@ -256,21 +258,22 @@ The log of the run names the step and why.
   $ cd ../..
   ```
 
-  On Linux, whose archive is built for `x86_64-unknown-linux-musl` and stands below that
+  On Linux, whose archive is built for `<arch>-unknown-linux-musl`
+  (`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`) and stands below that
   target's directory, run these instead:
 
   ```console
   $ git switch --detach v<version>
   $ cargo test --test scenarios release_archive
-  $ cd target/x86_64-unknown-linux-musl/release
-  $ shasum -a 256 -c git-dupe-<version>-linux-x86_64.tar.sha256
+  $ cd target/<arch>-unknown-linux-musl/release
+  $ shasum -a 256 -c git-dupe-<version>-linux-<arch>.tar.sha256
   $ cd ../../..
   ```
 
   On Windows, in place of `shasum`, compare `Get-FileHash -Algorithm SHA256 <archive>`, or
   `certutil -hashfile <archive> SHA256`, with the digest the `.sha256` starts with.
 
-  Gather the eight files into one directory beside one of the clones, as `../release/`, and
+  Gather the ten files into one directory beside one of the clones, as `../release/`, and
   copy the text of the version's section of `CHANGELOG.md`, without its heading, into a
   file `notes.md` there, as `../notes.md`. Then, from that clone, with the GitHub CLI
   signed in (`gh auth login`):
@@ -280,13 +283,13 @@ The log of the run names the step and why.
   ```
 
   Or, on the repository's Releases page, draft a new release: choose the tag, title it
-  with the tag, paste the notes, attach the eight files, and publish. A Release holds all
-  eight or is not published. Then `git switch main`.
+  with the tag, paste the notes, attach the ten files, and publish. A Release holds all
+  ten or is not published. Then `git switch main`.
 
 ## Set once
 
 - **Before the first release**, the repository on GitHub holds the project on `main`,
-  and `ci.yml` has passed there once, on each of its four runners; its first run also
+  and `ci.yml` has passed there once, on each of its five runners; its first run also
   builds, on each runner, the two Git releases it checks under, or on Windows unpacks
   them, which later runs on the same runner, the release's included, take from its cache
   while GitHub keeps it.
