@@ -8,11 +8,11 @@ attached main one's): commit, pick a fresh <name> per worktree no branch or tag
 there has, "git dupe push origin HEAD:refs/heads/<name>" hands work back, and
 "git dupe merge <name>" in the main worktree takes it.
 
-It writes missing private files (.gitdupe too, keeping the same paths hidden),
-but none the project tracks or below a file or link at a private directory.
-What is present is kept, a warning naming each: for a file, "git dupe commit --
-<path>" keeps it, "git dupe restore <path>" replaces it; if the project tracks
-a path at or below it, "git dupe show HEAD:<path>" reads ours.
+It writes missing private files (.gitdupe too, hiding the same paths), none the
+project tracks or below a file or link at a private directory. What is present
+is kept, warning on each that differs: for a file at a private file, "git dupe
+commit -- <path>" keeps it or "git dupe restore <path>" replaces it; where the
+project tracks a path at or below it, use "git dupe show HEAD:<file>" instead.
 
 Unlike "git clone", it makes no new directory, takes no option but -b, and never
 overwrites a file. It is refused in a workspace already attached, wherever "git

@@ -183,7 +183,7 @@ fn help_clone_prints_its_text_anywhere_without_running_git() {
             "\"git dupe detach --force\"",
             "\"git dupe clone\" start over",
             r#"URL may be "$(git rev-parse --git-common-dir)/dupe" (an attached main one's): commit, pick a fresh <name> per worktree no branch or tag there has, "git dupe push origin HEAD:refs/heads/<name>" hands work back, and "git dupe merge <name>" in the main worktree takes it."#,
-            r#"if the project tracks a path at or below it, "git dupe show HEAD:<path>" reads ours."#,
+            r#"What is present is kept, warning on each that differs: for a file at a private file, "git dupe commit -- <path>" keeps it or "git dupe restore <path>" replaces it; where the project tracks a path at or below it, use "git dupe show HEAD:<file>" instead."#,
         ] {
             assert!(words.contains(phrase), "missing {phrase}: {words}");
         }
