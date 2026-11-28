@@ -89,7 +89,9 @@ pub fn public(workspace: &Workspace, query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u
 /// that the listing also names what Git's `clean` enters under `core.ignoreCase` (S18).
 pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(
-        public_listing(&[], query, pathspec::top_literal_icase).in_the_users_index(),
+        public_listing(&[], query, pathspec::top_literal_icase)
+            .prefixed(["-c", "advice.sparseIndexExpanded=false"])
+            .in_the_users_index(),
         Some(query.len()),
     )
 }

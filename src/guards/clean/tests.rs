@@ -117,6 +117,43 @@ fn the_ancestors_asked_about_are_every_proper_ancestor_once() {
 }
 
 #[test]
+fn split_ancestors_separates_paths_with_and_without_exact_tracked_entries() {
+    let askable = paths(&[
+        "build",
+        "build/priv",
+        "pkg",
+        "pkg/build",
+        "vendor",
+        "vendor/notes",
+        "wasfile",
+    ]);
+    let tracked = set(&[
+        "build/pub.txt",
+        "build2/other.txt",
+        "pkg/.gitignore",
+        "pkg/code.txt",
+        "pkg/Build/pub.txt",
+        "vendor",
+        "wasfile",
+    ]);
+    let (without_tracked, with_tracked) = split_ancestors(&askable, &tracked);
+    assert_eq!(
+        without_tracked,
+        vec![b"build/priv".as_slice(), b"pkg/build".as_slice()]
+    );
+    assert_eq!(
+        with_tracked,
+        vec![
+            b"build".as_slice(),
+            b"pkg".as_slice(),
+            b"vendor".as_slice(),
+            b"vendor/notes".as_slice(),
+            b"wasfile".as_slice(),
+        ]
+    );
+}
+
+#[test]
 fn a_pathspec_is_non_literal_by_its_bytes_whatever_its_magic_says() {
     for word in [
         &b":(exclude)cache/secret"[..],

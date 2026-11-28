@@ -62,6 +62,7 @@ mod clean_cases;
 mod clean_forms;
 mod clean_loose_directories;
 mod clean_run;
+mod clean_sparse_checkout;
 mod clean_unread_words;
 mod clone;
 mod clone_alias;

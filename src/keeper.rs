@@ -21,8 +21,8 @@
 //!   `add` over a whole list, never one per path (G22, R4); a list is never shortened to
 //!   fit (G23).
 //! - `rule` is the one rule form of a path, the region's and the patterns of `clean`
-//!   alike (`Composition/Keeper`), and `publicly_ignored` is the exposure question asked
-//!   for `clean`: neither is written a second way elsewhere.
+//!   alike (`Composition/Keeper`), and `publicly_ignored` / `publicly_ignored_in_the_users_index`
+//!   are the ignore questions asked for `clean`: neither is written a second way elsewhere.
 //! - A failed read never removes a rule: the private listing that settle cannot take
 //!   leaves the region as it is. The public listing comes after the replacement, its
 //!   query holding the foreign paths, and one that fails leaves exposure unchecked, not a
@@ -48,7 +48,10 @@ mod rule;
 mod settle;
 
 pub use edit::{Edited, Hidden, NotEdited, hidden, hide, hiding, unhide};
-pub use exposure::{Answered, beyond_a_link, ignored as publicly_ignored, link_above};
+pub use exposure::{
+    Answered, beyond_a_link, ignored as publicly_ignored,
+    ignored_in_the_users_index as publicly_ignored_in_the_users_index, link_above,
+};
 pub use failed::Failed;
 pub use gitdupe::{NAME as GITDUPE, listed_paths};
 pub use listing::{

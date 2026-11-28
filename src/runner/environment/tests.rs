@@ -178,6 +178,34 @@ fn the_listing_in_the_users_index_keeps_it_and_a_private_run_never_does() {
 }
 
 #[test]
+fn a_relative_index_in_the_users_index_stays_verbatim_for_git_to_resolve_at_the_root() {
+    let mut with_relative = received();
+    for (name, value) in &mut with_relative {
+        if name == "GIT_INDEX_FILE" {
+            *value = OsString::from(".git/alt-index");
+        }
+    }
+    for command in [b"ls-files".as_slice(), b"check-ignore"] {
+        let changes = of(
+            &Against::Public,
+            Some(command),
+            true,
+            true,
+            lookup(&with_relative),
+            || Ok(user_directory()),
+        )
+        .expect("an environment");
+        let environment = applied(changes, with_relative.clone());
+        assert_eq!(
+            environment.get(&OsString::from("GIT_INDEX_FILE")),
+            Some(&OsString::from(".git/alt-index")),
+            "{}",
+            String::from_utf8_lossy(command)
+        );
+    }
+}
+
+#[test]
 fn a_public_check_ignore_keeps_the_index_variable_it_does_not_read() {
     let environment = built(&Against::Public, "check-ignore", true, received());
     assert_eq!(

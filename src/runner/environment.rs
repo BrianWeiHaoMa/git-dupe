@@ -9,9 +9,10 @@
 //!   `GIT_DIR` or `GIT_WORK_TREE` is made absolute against the user's directory, so that
 //!   a run from the root names the same repository; that `GIT_INDEX_FILE` is removed
 //!   from `ls-files`, which asks which paths are publicly tracked, so that a hook's
-//!   temporary index is never read as the public index (S9), except from the listing
-//!   that reads the index the user's own command reads: `clean` asks it before its
-//!   `clean` runs, so that both read one index (`Holds/G16`).
+//!   temporary index is never read as the public index (S9), except from a run that reads
+//!   the index the user's own command reads (`clean`'s listing and its indexed
+//!   `check-ignore` ancestor query, `Holds/G16`). A relative `GIT_INDEX_FILE` stays
+//!   verbatim because Git resolves it against the worktree root after repository setup.
 //! - A **private run** has `GIT_DIR` and `GIT_WORK_TREE` set to the private Git directory
 //!   and the root, absolute, and every other variable that locates a repository, index,
 //!   or object store removed. Everything else passes through, `GIT_CONFIG_PARAMETERS`,

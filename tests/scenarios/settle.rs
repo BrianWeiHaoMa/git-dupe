@@ -435,6 +435,32 @@ fn an_unreadable_gitdupe_keeps_the_region_and_says_nothing_else() {
     });
 }
 
+/// G6 (accepted limit 5): settle's exposure check uses `--no-index` and does not consult
+/// a tracked `.gitignore` that a public sparse checkout keeps out of the working tree.
+#[test]
+fn sparse_excluded_gitignore_negation_is_not_consulted_by_settle() {
+    under_each_release(|s| {
+        let dir = fixture_attached(s, "sparse-settle");
+        write(&dir, "src/app.txt", b"app\n");
+        write(&dir, "pkg/.gitignore", b"!draft.md\n");
+        s.git(["add", "--", "src/app.txt", "pkg/.gitignore"])
+            .from(&dir)
+            .succeeds();
+        s.commit_public(&dir);
+        s.git(["sparse-checkout", "init", "--cone"])
+            .from(&dir)
+            .succeeds();
+        s.git(["sparse-checkout", "set", "src"])
+            .from(&dir)
+            .succeeds();
+        assert!(!dir.join("pkg/.gitignore").exists());
+
+        write(&dir, "pkg/draft.md", b"private\n");
+        write(&dir, ".gitdupe", b"pkg/draft.md\n");
+        steady(s, &dir, &[b"/.gitdupe", b"/pkg/draft.md"], &[]);
+    });
+}
+
 #[test]
 fn unreadable_private_repository_keeps_the_region_and_names_init() {
     under_each_release(|s| {

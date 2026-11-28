@@ -134,19 +134,33 @@ fn a_pathspec_setting_before_dupe_governs_the_users_pathspecs_alone() {
     });
 }
 
-/// Under `-X`, one `check-ignore` over every ancestor of every hidden path, however many
-/// there are, comes before the one `clean`, and, without `-d` or a pathspec, one public
-/// listing before it under the hidden paths at which a directory stands, however many
-/// there are, and none when no directory stands at one (`Holds/G22`, R4).
+/// Under `-X`, `clean` runs a constant number of Git processes independent of how many
+/// hidden files or ancestors exist (`Holds/G22`, R4): one public listing under outermost
+/// ancestors (plus one under `entered` directories when `-X` runs without `-d` or a
+/// pathspec and hidden directories stand on disk), then one indexed `check-ignore` when
+/// ancestors have no tracked descendant and a second `--no-index` `check-ignore` when an
+/// ancestor also holds a publicly tracked file.
 #[test]
 fn under_x_one_ignore_question_comes_before_clean_whatever_the_hidden_files() {
     under_each_release(|s| {
         // As many as one command line holds here: a list past it is G23's refusal (E8).
         for count in [5, (command_line_limit() / 150).min(500)] {
-            // Each file hidden alone, or the directory that holds it.
-            for directories in [false, true] {
-                let dir = s.dir().join(format!("workspace-{count}-{directories}"));
+            // Each file hidden alone, or the directory that holds it, with and without a
+            // publicly tracked file under the ignored ancestor `build`.
+            for (directories, tracked_under_ancestor) in
+                [(false, false), (true, false), (false, true)]
+            {
+                let dir = s.dir().join(format!(
+                    "workspace-{count}-{directories}-{tracked_under_ancestor}"
+                ));
                 s.attached_project(&dir);
+                if tracked_under_ancestor {
+                    write(&dir, "build/pub.txt", b"public\n");
+                    s.git(["add", "-f", "--", "build/pub.txt"])
+                        .from(&dir)
+                        .succeeds();
+                    s.commit_public(&dir);
+                }
                 let listed: String = (0..count)
                     .filter(|_| directories)
                     .map(|index| format!("build/d{index}\n"))
@@ -160,31 +174,32 @@ fn under_x_one_ignore_question_comes_before_clean_whatever_the_hidden_files() {
                 private_commit(s, &dir);
                 write(&dir, "build/out.js", b"out\n");
                 s.git(["dupe", "status"]).from(&dir).succeeds();
-                for (words, listing) in [("-nX", directories), ("-ndX", false)] {
+                for (words, entered_listing) in [("-nX", directories), ("-ndX", false)] {
                     let (output, runs) = run_traced(
                         s.git(["dupe", "clean", words]).from(&dir),
                         &s.dir().join("trace"),
                     );
                     assert_eq!(output.end, End::Code(0), "{output:?}");
-                    // The locate, the hidden paths, the listing when it is due, the `-X`
-                    // question, the `clean`, and settle's three: the private listing, the
-                    // public listing, and the exposure question.
+                    // The locate, the hidden paths, the entered-directory listing when
+                    // due, the outermost-ancestor listing, one or two bounded
+                    // `check-ignore` runs (indexed for untracked ancestors, `--no-index`
+                    // when `build` holds `build/pub.txt`), the `clean`, and settle's
+                    // three runs.
                     let own = runs.own();
-                    let mut expected = vec![&b"rev-parse"[..], b"ls-files"];
-                    if listing {
+                    let mut expected = vec![&b"rev-parse"[..], b"ls-files", b"ls-files"];
+                    if entered_listing {
                         expected.push(b"ls-files");
                     }
-                    expected.extend([
-                        &b"check-ignore"[..],
-                        b"clean",
-                        b"ls-files",
-                        b"ls-files",
-                        b"check-ignore",
-                    ]);
+                    expected.push(b"check-ignore");
+                    if tracked_under_ancestor {
+                        expected.push(b"check-ignore");
+                    }
+                    expected.extend([&b"clean"[..], b"ls-files", b"ls-files", b"check-ignore"]);
                     assert_eq!(
                         own.commands(),
                         expected,
-                        "{words} with {count} hidden files, directories {directories}: {runs:?}"
+                        "{words} with {count} hidden files, directories {directories}, \
+                         tracked_under_ancestor {tracked_under_ancestor}: {runs:?}"
                     );
                 }
             }

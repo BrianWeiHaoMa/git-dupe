@@ -289,10 +289,12 @@ impl<'r> Run<'r> {
         self
     }
 
-    /// The run, a public listing of git-dupe's own, reads the index the user's own command
-    /// reads: the one a received `GIT_INDEX_FILE` names, as a hook's does (S9), else the
-    /// public index. For the listing `clean` asks before its `clean` runs, so that both
-    /// decide by one index (`Holds/G16`). A private run never reads it (G10).
+    /// The run, a public query of git-dupe's own, reads the index the user's own command
+    /// reads: the one a received `GIT_INDEX_FILE` names, as a hook's does (S9), kept
+    /// verbatim because Git resolves a relative value against the worktree root after
+    /// repository setup, else the public index. For `clean`'s listing and its indexed
+    /// `check-ignore` ancestor query, so that all of them decide by one index
+    /// (`Holds/G16`). A private run never reads it (G10).
     pub fn in_the_users_index(mut self) -> Self {
         self.users_index = true;
         self

@@ -177,6 +177,31 @@ pub fn ancestors(spared: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
         .collect()
 }
 
+/// Splits `askable` ancestors into `(without_tracked, with_tracked)` against
+/// `publicly_tracked` (paths in the user's index, compared by exact bytes as Git's
+/// `check-ignore` looks up index entries). Ancestors with no tracked path at, below, or
+/// above them are asked via indexed `check-ignore` so sparse-excluded `.gitignore` rules
+/// apply; ancestors at or below an index entry (e.g. a submodule gitlink, which indexed
+/// `check-ignore` refuses with exit 128) or above one (which indexed `check-ignore` skips)
+/// are asked via `check-ignore --no-index` (`Holds/G16`).
+pub fn split_ancestors<'a>(
+    askable: &'a [Vec<u8>],
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
+    let mut without_tracked = Vec::new();
+    let mut with_tracked = Vec::new();
+    for ancestor in askable {
+        let tracked = operand::any_at_or_below(publicly_tracked, ancestor)
+            || operand::ancestors(ancestor).any(|above| publicly_tracked.contains(above));
+        if tracked {
+            with_tracked.push(ancestor.as_slice());
+        } else {
+            without_tracked.push(ancestor.as_slice());
+        }
+    }
+    (without_tracked, with_tracked)
+}
+
 /// The `-e` patterns for `spared`, in order, each with the root-relative path its rule is
 /// written from, a spared path or an ancestor of one, which a refusal names (G30); `rule`
 /// gives the region rule of a path (`Composition/Keeper`).

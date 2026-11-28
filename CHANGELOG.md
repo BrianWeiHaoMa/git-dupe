@@ -52,6 +52,17 @@ Every change a user of git-dupe would notice, newest first, in the form of
   (`git dupe push <remote> <tag>~0:refs/heads/<name>` and `refs/tags/<tag>`), and detached
   `HEAD` (`git dupe push <remote> HEAD:refs/heads/<name>`) alongside branches.
 
+### Fixed
+
+- `git dupe clean -X` now consults indexed `git check-ignore` (reading the same public
+  index `git clean` reads, including a relative or absolute `GIT_INDEX_FILE`) for
+  ancestors with no publicly tracked entry at, below, or above them while keeping
+  `check-ignore --no-index` for ancestors that have one (such as an ignored directory
+  holding a force-added public file or a submodule), so hidden paths under a directory
+  ignored (or re-included with `!`) by a sparse-excluded `.gitignore` in cone or non-cone
+  public sparse checkouts are spared without deleting unignored files or weakening
+  `settle`'s `--no-index` exposure check.
+
 ## [0.5.0] - 2026-11-22
 
 ### Changed

@@ -27,8 +27,11 @@
 //!   region path lies below a directory under which that listing names nothing, decided
 //!   before the run because Git's `clean` can delete such a directory whole, the hidden
 //!   path with it (G16, S4); the words alone when the last one is an `-e` lacking its
-//!   value, which Git refuses before deleting anything; under `-X` the one ignore
-//!   question, any failure of which ends the command before `clean` runs; then the run.
+//!   value, which Git refuses before deleting anything; under `-X` the bounded ancestor
+//!   ignore questions — indexed `check-ignore` for ancestors with no tracked entry in the
+//!   user's index (so sparse-excluded `.gitignore` files apply) and `--no-index` for
+//!   ancestors at or above one (which indexed `check-ignore` skips) — any failure of
+//!   which ends the command before `clean` runs; then the run.
 //!   No Git run is made per path, and the only per-path work here is `lstat` (R4, G22).
 //! - The listing reads the index the `clean` run reads, from the same directory: a hook's
 //!   temporary index when `GIT_INDEX_FILE` names one (S9), else the public index. Which
@@ -109,9 +112,10 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     } else {
         BTreeSet::new()
     };
+    let query_outermost = non_literal.is_some() || (only_ignored && !keep_directories_whole);
     let mut query = holding_git.clone();
     query.extend(entered.iter().cloned());
-    if non_literal.is_some() {
+    if query_outermost {
         query.extend(patterns::outermost_ancestors(region));
     }
     let tracked = if query.is_empty() {
@@ -136,9 +140,7 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     let nested = patterns::nested(&holding_git, &tracked);
     let spared = patterns::spared(region, &nested);
     let ignored_ancestors = if only_ignored {
-        let asked = askable(root, &patterns::ancestors(&spared));
-        let asked: Vec<&[u8]> = asked.iter().map(Vec::as_slice).collect();
-        match keeper::publicly_ignored(workspace, &asked) {
+        match ignored_ancestors(workspace, &spared, &query, &tracked, query_outermost) {
             Ok(ignored) => ignored,
             Err(failed) => return outcome::failed(failed),
         }
@@ -163,6 +165,43 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
         with_patterns(words, at, added),
         spared.len() + ignored_ancestors.len(),
     )
+}
+
+/// The askable ancestors of `spared` that public Git ignores under `-X` (`Holds/G16`).
+/// Ancestors with no entry at or below them in the user's index are asked without
+/// `--no-index` so sparse-excluded `.gitignore` files apply; ancestors at or above an
+/// index entry are asked with `--no-index` because indexed `check-ignore` skips them.
+/// When `keep_directories_whole` kept outermost ancestors out of `clean`'s `icase`
+/// listing (so sibling tracked files do not falsely trigger `case_reached`), one bounded
+/// listing under `outermost_ancestors(spared)` classifies them.
+fn ignored_ancestors(
+    workspace: &Workspace,
+    spared: &[Vec<u8>],
+    queried: &BTreeSet<Vec<u8>>,
+    tracked: &BTreeSet<Vec<u8>>,
+    already_queried_outermost: bool,
+) -> Result<BTreeSet<Vec<u8>>, keeper::Failed> {
+    let asked = askable(workspace.root(), &patterns::ancestors(spared));
+    if asked.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let extra;
+    let ancestor_tracked = if already_queried_outermost {
+        tracked
+    } else {
+        let outermost = patterns::outermost_ancestors(spared);
+        if outermost.is_subset(queried) {
+            tracked
+        } else {
+            let query: Vec<Vec<u8>> = outermost.into_iter().collect();
+            extra = keeper::tracked_in_the_users_index(&query)?;
+            &extra
+        }
+    };
+    let (without_tracked, with_tracked) = patterns::split_ancestors(&asked, ancestor_tracked);
+    let mut ignored = keeper::publicly_ignored_in_the_users_index(workspace, &without_tracked)?;
+    ignored.extend(keeper::publicly_ignored(workspace, &with_tracked)?);
+    Ok(ignored)
 }
 
 /// `words` with an `-e` and a pattern, each naming the path its rule is written from, for

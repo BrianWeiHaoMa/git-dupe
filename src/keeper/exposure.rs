@@ -1,7 +1,9 @@
 //! The exposure question: whether public Git ignores each path settle and `detach`'s
 //! removal ask about, from one public `git check-ignore --no-index -v -n -z --stdin` from
-//! the root, and the warnings of its answer, which `warnings` alone words; and the same
-//! question about the ancestors of the paths `clean` spares under `-X` (`Holds/G16`).
+//! the root, and the warnings of its answer, which `warnings` alone words; and the
+//! ancestor questions `clean` asks under `-X` (`Holds/G16`), both `--no-index` (for
+//! ancestors at or above a tracked entry in the user's index) and indexed (without
+//! `--no-index`, reading the user's index so sparse-excluded `.gitignore` files apply).
 //! Settle also asks it about the foreign paths, and both settle and `detach` about paths
 //! another worktree's region hides (`foreign`, G3, G27).
 //!
@@ -247,13 +249,29 @@ fn one_line(source: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Asks about every path in `paths`, in order, and returns, in the same order, `None`
-/// for an ignored path and what public Git said of the others.
+/// Asks about every path in `paths`, in order, with `--no-index` (never consulting
+/// sparse-excluded `.gitignore` files, keeping G6's accepted limit 5), and returns, in
+/// the same order, `None` for an ignored path and what public Git said of the others.
 pub fn ask(workspace: &Workspace, paths: &[&[u8]]) -> Result<Vec<Option<Exposed>>, Failed> {
+    ask_with(workspace, paths, false)
+}
+
+fn ask_with(
+    workspace: &Workspace,
+    paths: &[&[u8]],
+    users_index: bool,
+) -> Result<Vec<Option<Exposed>>, Failed> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let run = Run::public(["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"])
+    let run = if users_index {
+        Run::public(["check-ignore", "-v", "-n", "-z", "--stdin"])
+            .prefixed(["-c", "advice.sparseIndexExpanded=false"])
+            .in_the_users_index()
+    } else {
+        Run::public(["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"])
+    };
+    let run = run
         .from(workspace.root())
         .own_paths()
         .feed(records::ignore_question(paths))
@@ -270,10 +288,30 @@ pub fn ask(workspace: &Workspace, paths: &[&[u8]]) -> Result<Vec<Option<Exposed>
     records(&run.stdout, paths).ok_or(Failed::Unreadable)
 }
 
-/// The paths among `paths` that public Git ignores, asked as `ask` asks. A run that
-/// fails answers nothing, and the caller ends with nothing deleted.
+/// The paths among `paths` that public Git ignores, asked with `--no-index` as `ask`
+/// asks. A run that fails answers nothing, and the caller ends with nothing deleted.
 pub fn ignored(workspace: &Workspace, paths: &[&[u8]]) -> Result<BTreeSet<Vec<u8>>, Failed> {
-    let answers = ask(workspace, paths)?;
+    ignored_with(workspace, paths, false)
+}
+
+/// The paths among `paths` that public Git ignores when consulting the index the user's
+/// own command reads (without `--no-index`, reading sparse-excluded `.gitignore` files,
+/// with any relative `GIT_INDEX_FILE` made absolute against the user's directory). Callers
+/// pass only paths with no entry at or below them in that index, because indexed
+/// `check-ignore` skips such paths.
+pub fn ignored_in_the_users_index(
+    workspace: &Workspace,
+    paths: &[&[u8]],
+) -> Result<BTreeSet<Vec<u8>>, Failed> {
+    ignored_with(workspace, paths, true)
+}
+
+fn ignored_with(
+    workspace: &Workspace,
+    paths: &[&[u8]],
+    users_index: bool,
+) -> Result<BTreeSet<Vec<u8>>, Failed> {
+    let answers = ask_with(workspace, paths, users_index)?;
     Ok(paths
         .iter()
         .zip(answers)
