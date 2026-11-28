@@ -45,12 +45,38 @@ pub fn staged_deletions(workspace: &Workspace) -> Result<BTreeSet<Vec<u8>>, Fail
     listed(run, None)
 }
 
+/// What one public `ls-files --stage -z --full-name` found under its query paths: every
+/// tracked path and, among them, those whose index entry carries gitlink mode `160000`
+/// (a submodule entry).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PublicStaged {
+    pub paths: BTreeSet<Vec<u8>>,
+    pub submodules: BTreeSet<Vec<u8>>,
+}
+
+/// Like `public`, adding `--stage` so callers that also need to tell a `160000` submodule
+/// gitlink from an ordinary tracked file ask in one `ls-files` batch (G22).
+pub fn public_staged(workspace: &Workspace, query: &[Vec<u8>]) -> Result<PublicStaged, Failed> {
+    let run = public_listing(&["--stage"], query, pathspec::top_literal).from(workspace.root());
+    let stdout = run_listing(run, Some(query.len()))?;
+    let entries = records::staged_entries(&stdout).ok_or(Failed::Unreadable)?;
+    let mut paths = BTreeSet::new();
+    let mut submodules = BTreeSet::new();
+    for entry in entries {
+        if entry.mode == b"160000" {
+            submodules.insert(entry.path.to_vec());
+        }
+        paths.insert(entry.path.to_vec());
+    }
+    Ok(PublicStaged { paths, submodules })
+}
+
 /// The paths the public index holds at or below `query`, root-relative paths each
 /// written as `:(top,literal)<path>`, from one public `ls-files` that reads the public
 /// index and not a hook's. A list that does not fit on the command line is `TooLong`
 /// naming how many paths it carried.
 pub fn public(workspace: &Workspace, query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
-    let run = public_listing(query, pathspec::top_literal).from(workspace.root());
+    let run = public_listing(&[], query, pathspec::top_literal).from(workspace.root());
     listed(run, Some(query.len()))
 }
 
@@ -63,24 +89,30 @@ pub fn public(workspace: &Workspace, query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u
 /// that the listing also names what Git's `clean` enters under `core.ignoreCase` (S18).
 pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(
-        public_listing(query, pathspec::top_literal_icase).in_the_users_index(),
+        public_listing(&[], query, pathspec::top_literal_icase).in_the_users_index(),
         Some(query.len()),
     )
 }
 
 /// One public `ls-files` of the paths at or below `query`, each written by `pathspec`,
 /// whose `top` magic names the same paths from any directory (S4).
-fn public_listing<'r>(query: &[Vec<u8>], pathspec: fn(&[u8]) -> Vec<u8>) -> Run<'r> {
-    let words = ["ls-files", "-z", "--full-name", "--"]
-        .map(Word::from)
+fn public_listing<'r>(
+    extra: &[&'static str],
+    query: &[Vec<u8>],
+    pathspec: fn(&[u8]) -> Vec<u8>,
+) -> Run<'r> {
+    let words = ["ls-files"]
         .into_iter()
+        .chain(extra.iter().copied())
+        .chain(["-z", "--full-name", "--"])
+        .map(Word::from)
         .chain(query.iter().map(|path| Word::naming(pathspec(path), path)));
     Run::public(words).own_paths().capture_output()
 }
 
-/// Runs a listing and reads its NUL-terminated paths, each once. `carried` is the count
-/// of paths on its command line, when it carries a list.
-fn listed(run: Run, carried: Option<usize>) -> Result<BTreeSet<Vec<u8>>, Failed> {
+/// Runs a listing and returns its standard output once Git exits 0. `carried` is the
+/// count of paths on its command line, when it carries a list.
+fn run_listing(run: Run, carried: Option<usize>) -> Result<Vec<u8>, Failed> {
     let finished = run.start().map_err(|failure| match (failure, carried) {
         (Failure::TooLong, Some(count)) => Failed::TooLong(count),
         (failure, _) => Failed::NotStarted(failure),
@@ -88,5 +120,11 @@ fn listed(run: Run, carried: Option<usize>) -> Result<BTreeSet<Vec<u8>>, Failed>
     if finished.end != End::Code(0) {
         return Err(Failed::Exited(finished.end));
     }
-    Ok(records::paths(&finished.stdout))
+    Ok(finished.stdout)
+}
+
+/// Runs a listing and reads its NUL-terminated paths, each once. `carried` is the count
+/// of paths on its command line, when it carries a list.
+fn listed(run: Run, carried: Option<usize>) -> Result<BTreeSet<Vec<u8>>, Failed> {
+    Ok(records::paths(&run_listing(run, carried)?))
 }

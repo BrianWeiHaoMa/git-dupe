@@ -124,18 +124,7 @@ fn refuse(not_detached: NotDetached) -> Outcome {
             which detaching would lose; commit them, or run 'git dupe detach --force' to \
             remove them with it"
             .to_vec(),
-        NotDetached::Unpushed {
-            remote_configured: true,
-        } => b"a private commit is on no remote-tracking branch, and detaching would lose \
-            it; push it, or run 'git dupe detach --force' to remove it with the private \
-            repository"
-            .to_vec(),
-        NotDetached::Unpushed {
-            remote_configured: false,
-        } => b"no remote is configured to keep the private commits, and detaching would \
-            lose them; push them to a private remote, or run 'git dupe detach --force' to \
-            remove them with the private repository"
-            .to_vec(),
+        NotDetached::Unpushed { remote_configured } => unpushed_line(remote_configured).to_vec(),
         NotDetached::Unreadable(failed) => [
             b"the private repository cannot be read (",
             &failed.cause()[..],
@@ -147,6 +136,27 @@ fn refuse(not_detached: NotDetached) -> Outcome {
         NotDetached::NotDeleted(not_deleted) => region_stands(not_deleted),
     };
     outcome::refuse(&line)
+}
+
+/// The refusal while private commits exist on no remote-tracking branch (G3).
+fn unpushed_line(remote_configured: bool) -> &'static [u8] {
+    if remote_configured {
+        b"a private commit on a branch, tag, stash entry, or detached HEAD is on no \
+          remote-tracking branch, and detaching would lose it; run \
+          'git dupe push <remote> <branch>' (or 'git dupe push' on that branch) for a \
+          branch, 'git dupe push <remote> <tag>~0:refs/heads/<name>' for a tag's commit \
+          (and 'refs/tags/<tag>' to keep the tag itself), \
+          'git dupe push <remote> HEAD:refs/heads/<name>' for a detached HEAD, or \
+          'git dupe stash pop' (then commit and push) or 'git dupe stash drop' for an \
+          entry of 'git dupe stash list', or run 'git dupe detach --force' to remove it \
+          with the private repository"
+    } else {
+        b"no remote is configured to keep the private commits (on a branch, tag, stash \
+          entry, or detached HEAD), and detaching would lose them; add a private remote \
+          and push them (or drop entries of 'git dupe stash list' with \
+          'git dupe stash drop'), or run 'git dupe detach --force' to remove them with \
+          the private repository"
+    }
 }
 
 /// The refusal while the region could not be deleted, and stands as it was.
@@ -243,6 +253,48 @@ mod tests {
             line.escape_ascii()
         );
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn unpushed_refusal_names_remedies_that_clear_remote_tracking_check() {
+        let line = unpushed_line(true);
+        assert!(!line.contains(&b'\n'));
+        for part in [
+            &b"no remote-tracking branch"[..],
+            b"'git dupe push <remote> <branch>'",
+            b"'git dupe push'",
+            b"'git dupe push <remote> <tag>~0:refs/heads/<name>'",
+            b"'refs/tags/<tag>'",
+            b"'git dupe push <remote> HEAD:refs/heads/<name>'",
+            b"'git dupe stash pop'",
+            b"'git dupe stash drop'",
+            b"'git dupe stash list'",
+            b"'git dupe detach --force'",
+        ] {
+            assert!(
+                line.windows(part.len()).any(|window| window == part),
+                "missing {}: {}",
+                String::from_utf8_lossy(part),
+                String::from_utf8_lossy(line)
+            );
+        }
+        let no_remote = unpushed_line(false);
+        assert!(!no_remote.contains(&b'\n'));
+        for part in [
+            &b"no remote is configured"[..],
+            b"stash entry",
+            b"detached HEAD",
+            b"'git dupe stash list'",
+            b"'git dupe stash drop'",
+            b"'git dupe detach --force'",
+        ] {
+            assert!(
+                no_remote.windows(part.len()).any(|window| window == part),
+                "missing {}: {}",
+                String::from_utf8_lossy(part),
+                String::from_utf8_lossy(no_remote)
+            );
+        }
     }
 
     #[test]

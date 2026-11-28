@@ -35,6 +35,22 @@ Every change a user of git-dupe would notice, newest first, in the form of
   and the new paths for publicly tracked files: when public Git tracks a path under the
   old directory, the hint explains that hiding the new path could hide a publicly tracked
   file and offers moving the directory back instead of `git dupe hide -- <new>`.
+- `git dupe hide` and `git dupe add` now refuse (exit 128, changing nothing, still running
+  settle) any operand strictly below a directory holding a `.git` entry, naming that
+  outermost directory and distinguishing a public submodule checkout (which git-dupe does
+  not attach inside) and a publicly tracked path from an untracked nested repository;
+  hiding an untracked nested repository directory itself continues to work.
+- `git dupe add` under the tracked-only options (`-u`/`--update`, `-p`/`--patch`,
+  `-e`/`--edit`, `--refresh`, `--renormalize`) no longer hides an unhidden directory
+  operand first, while keeping exclusions for publicly tracked files; `--chmod` still hides
+  unhidden directory operands first because Git's `add --chmod` stages untracked files.
+- Pattern and pathspec-magic usage errors in `git dupe status` and `git dupe add` now name
+  literal paths or a directory first and state that `git dupe git` runs unguarded (and for
+  `add`, can stage matching project files).
+- `git dupe detach` without `--force`, when refusing over commits on no remote-tracking
+  branch, now names stash entries (`git dupe stash pop`/`drop`), tags
+  (`git dupe push <remote> <tag>~0:refs/heads/<name>` and `refs/tags/<tag>`), and detached
+  `HEAD` (`git dupe push <remote> HEAD:refs/heads/<name>`) alongside branches.
 
 ## [0.5.0] - 2026-11-22
 

@@ -140,6 +140,9 @@ pub fn hide(workspace: &Workspace, paths: &[Vec<u8>]) -> Outcome {
         Ok(hidden) => hidden,
         Err(failed) => return outcome::failed(failed),
     };
+    if let Some(ended) = super::nested::check(workspace, paths) {
+        return ended;
+    }
     let query: Vec<Vec<u8>> = paths.iter().cloned().chain([GITDUPE.to_vec()]).collect();
     let publicly_tracked = match keeper::publicly_tracked(workspace, &query) {
         Ok(tracked) => tracked,

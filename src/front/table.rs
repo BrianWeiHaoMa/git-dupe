@@ -328,6 +328,10 @@ impl Fault<'_> {
             b"clean" => (CLEAN_HELP, CLEAN_UNGUARDED),
             _ => (b"", b""),
         };
+        let stages: &[u8] = match command {
+            b"add" => b" and can stage matching project files",
+            _ => b"",
+        };
         let (word, fault): (_, Vec<u8>) = match self {
             Fault::NotHeld(word) => (
                 word,
@@ -348,9 +352,10 @@ impl Fault<'_> {
                 [
                     b"holds '*', '?', or '[', and git dupe ",
                     command,
-                    b" takes literal paths; ",
+                    b" takes literal paths; name literal paths or a directory instead; ",
                     &unguarded,
-                    b" reads patterns",
+                    b" reads patterns unguarded",
+                    stages,
                 ]
                 .concat(),
             ),
@@ -359,9 +364,11 @@ impl Fault<'_> {
                 [
                     b"begins with ':', and git dupe ",
                     command,
-                    b" reads only ':/' there, as the root; ",
+                    b" reads only ':/' there, as the root; name literal paths or a directory \
+                      instead; ",
                     &unguarded,
-                    b" reads pathspec magic",
+                    b" reads pathspec magic unguarded",
+                    stages,
                 ]
                 .concat(),
             ),

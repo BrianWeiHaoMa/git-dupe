@@ -383,3 +383,38 @@ fn only_cleans_unheld_word_names_its_help_and_what_the_unguarded_route_deletes()
         assert_eq!(Fault::NotHeld(word).text(command), expected);
     }
 }
+
+#[test]
+fn pattern_and_magic_faults_name_literal_paths_first_and_state_unguarded_behavior() {
+    let at = |haystack: &[u8], needle: &[u8]| {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    };
+    for (fault, kind) in [
+        (
+            Fault::Pattern(os(b"*.md")),
+            &b"reads patterns unguarded"[..],
+        ),
+        (
+            Fault::Magic(os(b":(glob)*.md")),
+            &b"reads pathspec magic unguarded"[..],
+        ),
+    ] {
+        let status = fault.text(b"status");
+        assert!(
+            at(&status, b"literal paths or a directory").unwrap()
+                < at(&status, b"git dupe git status").unwrap()
+        );
+        assert!(at(&status, kind).is_some());
+        assert!(at(&status, b"can stage matching project files").is_none());
+
+        let add = fault.text(b"add");
+        assert!(
+            at(&add, b"literal paths or a directory").unwrap()
+                < at(&add, b"git dupe git add").unwrap()
+        );
+        assert!(at(&add, kind).is_some());
+        assert!(at(&add, b"and can stage matching project files").is_some());
+    }
+}

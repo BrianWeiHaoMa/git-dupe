@@ -102,6 +102,18 @@ const NOT_ASKED: [&Entry; 8] = [
     &IGNORE_REMOVAL,
 ];
 
+/// Options under which Git's `add` acts only on paths already in the index, never
+/// staging an untracked file (S4): unhidden directory operands are not hidden first
+/// (`G13`). `--chmod` is omitted because Git's `add --chmod` stages untracked files in
+/// every listed release.
+const TRACKED_ONLY: [&Entry; 5] = [&UPDATE, &PATCH, &EDIT, &REFRESH, &RENORMALIZE];
+
+/// Whether the option words restrict `add` to already-tracked paths, so no unhidden
+/// directory operand is hidden first.
+fn tracked_only(read: &Read) -> bool {
+    TRACKED_ONLY.iter().any(|entry| read.spells(entry))
+}
+
 /// Whether the all-flag is set: the last of its words sets it.
 fn all_flag(read: &Read) -> bool {
     read.last_of(&ALL_FLAG)
@@ -159,6 +171,9 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         }
         Scoped::Scope(scope) => scope,
     };
+    if let Some(ended) = super::nested::check(workspace, &scope.literals) {
+        return ended;
+    }
     // `.gitdupe` keeps the query from being empty, which would list the whole index.
     let mut query: Vec<Vec<u8>> = scope.paths().map(<[u8]>::to_vec).collect();
     if !query.iter().any(|path| path == GITDUPE) {
@@ -189,12 +204,16 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
     }
 
     let root = workspace.root();
-    let to_hide: Vec<Vec<u8>> = scope
-        .literals
-        .iter()
-        .filter(|path| !hidden.paths.hides(path) && directory_at(root, path))
-        .cloned()
-        .collect();
+    let to_hide: Vec<Vec<u8>> = if tracked_only(read) {
+        Vec::new()
+    } else {
+        scope
+            .literals
+            .iter()
+            .filter(|path| !hidden.paths.hides(path) && directory_at(root, path))
+            .cloned()
+            .collect()
+    };
     if read.lacking_a_value().is_some() {
         if !to_hide.is_empty()
             && let Err(ended) = hide::hide_paths(
@@ -557,6 +576,51 @@ mod tests {
             assert!(hint.contains(part), "{hint}: {part}");
         }
         assert!(!hint.contains('\n'), "{hint}");
+    }
+
+    #[test]
+    fn tracked_only_gates_hide_first_for_those_five_options_alone() {
+        let is_tracked_only = |words: &[&str]| {
+            let words = read_add(words);
+            match table::read(&TABLE, &words) {
+                Reading::Read(read) => tracked_only(&read),
+                other => panic!("{other:?}"),
+            }
+        };
+        for words in [
+            &["-u"][..],
+            &["--update"],
+            &["-p"],
+            &["--patch"],
+            &["-e"],
+            &["--edit"],
+            &["--refresh"],
+            &["--renormalize"],
+            &["-nu"],
+            &["-vp"],
+        ] {
+            assert!(is_tracked_only(words), "{words:?}");
+        }
+        for words in [
+            &[][..],
+            &["--chmod=+x"],
+            &["--chmod", "+x"],
+            &["--chmod", "-u"],
+            &["-n"],
+            &["-v"],
+            &["-f"],
+            &["-N"],
+            &["-A"],
+            &["--all"],
+            &["--no-all"],
+            &["--ignore-removal"],
+            &["--no-ignore-removal"],
+            &["--ignore-errors"],
+            &["--ignore-missing"],
+            &["--sparse"],
+        ] {
+            assert!(!is_tracked_only(words), "{words:?}");
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod help;
 mod hide;
 mod init;
 mod lines;
+mod nested;
 mod outcome;
 mod passthrough;
 mod places;

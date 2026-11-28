@@ -1,22 +1,21 @@
 usage: git dupe detach [--force]
 
-Removes this worktree's private repository, and its region of
-.git/info/exclude, whose rules kept the project's Git ignoring its hidden
-paths; the other worktrees' regions stay, but for one whose private
-repository is gone. Every file stays on disk, .gitdupe included. A warning
-names each formerly hidden path the project's Git can now see, which a last
-hint counts, and each that another worktree still hides, naming it.
+Removes this worktree's private repository, and its region of .git/info/exclude;
+the other worktrees' regions stay, but for one whose private repository is gone.
+Every file stays on disk, .gitdupe included. A warning names each formerly
+hidden path the project's Git can now see (counted in a hint), and each that
+another worktree still hides, naming it.
 
 Without --force it refuses, changing nothing, while the private repository has
-a change not committed (to a file it tracks, or a staged addition or
-deletion), while a commit on a private branch, tag, or stash entry, or the
-commit HEAD names, is on no remote-tracking branch in the history as stored,
-replace refs and a grafts file set aside (with no remote configured, every
-commit counts), and while the private repository cannot be read: commit,
-push, or run "git dupe init" to complete an interrupted init first.
+uncommitted changes, cannot be read (run "git dupe init" first), or has a commit
+on a private branch, tag, stash entry, or detached HEAD on no remote-tracking
+branch as stored (replace refs and grafts set aside; with no remote, every
+commit counts): push branches, push "<tag>~0:refs/heads/<name>" for a tag or
+"HEAD:refs/heads/<name>" for a detached HEAD, and pop (commit, push) or drop
+entries of "git dupe stash list".
 
---force detaches all the same. History removed by "git dupe detach --force"
-is gone; git-dupe keeps no copy. It also completes an interrupted detach.
+--force detaches all the same. History removed by "git dupe detach --force" is
+gone; git-dupe keeps no copy. It also completes an interrupted detach.
 
 With or without --force it refuses while .git/info is a symbolic link and the
 region stands in the file read through it: make .git/info a directory first.

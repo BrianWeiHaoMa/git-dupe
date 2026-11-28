@@ -1,5 +1,5 @@
-//! Readers of the machine forms Git answers in (R5): a `-z` listing of paths, a
-//! `config -z` answer, as one `--get` value, as the scoped values of
+//! Readers of the machine forms Git answers in (R5): a `-z` listing of paths (plain or
+//! `--stage`), a `config -z` answer, as one `--get` value, as the scoped values of
 //! `--show-scope --get-all`, or as the records of `--list` and `--get-regexp`, the
 //! records of `check-ignore -v -n -z --stdin`, the name lines of `--list-cmds`, the
 //! records of `worktree list --porcelain -z`, the line of `symbolic-ref -q HEAD`, the
@@ -17,6 +17,31 @@ pub fn paths(listing: &[u8]) -> BTreeSet<Vec<u8>> {
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
         .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// One entry of `ls-files --stage -z --full-name`: `<mode> <oid> <stage>\t<path>\0`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StagedEntry<'a> {
+    pub mode: &'a [u8],
+    pub path: &'a [u8],
+}
+
+/// The entries of a `ls-files --stage -z` listing, in Git's order, or `None` when the
+/// listing is not of that shape.
+pub fn staged_entries(listing: &[u8]) -> Option<Vec<StagedEntry<'_>>> {
+    if listing.is_empty() {
+        return Some(Vec::new());
+    }
+    let records = listing.strip_suffix(b"\0")?.split(|&byte| byte == 0);
+    records
+        .map(|record| {
+            let tab = record.iter().position(|&byte| byte == b'\t')?;
+            let (meta, path) = (&record[..tab], &record[tab + 1..]);
+            let space = meta.iter().position(|&byte| byte == b' ')?;
+            let mode = &meta[..space];
+            (!mode.is_empty() && !path.is_empty()).then_some(StagedEntry { mode, path })
+        })
         .collect()
 }
 
@@ -212,6 +237,50 @@ mod tests {
             .into();
         assert_eq!(found, expected);
         assert!(paths(b"").is_empty());
+    }
+
+    #[test]
+    fn a_staged_listing_keeps_each_mode_and_raw_path_bytes() {
+        let sha1 = "0123456789abcdef0123456789abcdef01234567";
+        let sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let listing = [
+            format!("100644 {sha1} 0\ttab\tfile\0").into_bytes(),
+            format!("160000 {sha1} 0\tvendor/sub dir\0").into_bytes(),
+            format!("160000 {sha256} 2\tconflict/sub\0").into_bytes(),
+            b"120000 0123456789abcdef0123456789abcdef01234567 0\tcaf\xe9\0".to_vec(),
+        ]
+        .concat();
+        assert_eq!(
+            staged_entries(&listing),
+            Some(vec![
+                StagedEntry {
+                    mode: b"100644",
+                    path: b"tab\tfile",
+                },
+                StagedEntry {
+                    mode: b"160000",
+                    path: b"vendor/sub dir",
+                },
+                StagedEntry {
+                    mode: b"160000",
+                    path: b"conflict/sub",
+                },
+                StagedEntry {
+                    mode: b"120000",
+                    path: b"caf\xe9",
+                },
+            ])
+        );
+        assert_eq!(staged_entries(b""), Some(Vec::new()));
+        for malformed in [
+            &b"100644 deadbeef 0\tno-nul"[..],
+            b"100644 deadbeef 0\0",
+            b"100644\tno-space\0",
+            b" deadbeef 0\tno-mode\0",
+            b"100644 deadbeef 0\t\0",
+        ] {
+            assert_eq!(staged_entries(malformed), None, "{malformed:?}");
+        }
     }
 
     #[test]

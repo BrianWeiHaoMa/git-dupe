@@ -8,7 +8,11 @@ path is hidden whatever stands at it, a file, a directory with everything
 below it, or nothing yet, and nothing at it is staged. git dupe add notes/
 hides the directory notes the same way, then stages what Git's add takes
 under it: never a file only the project's Git tracks, and a file the project
-ignores only with -f. git dupe add docs/notes.md hides that file alone, by
+ignores only with -f. Under the tracked-only options (-u, -p, -e, --refresh,
+--renormalize), git dupe add does not hide an unhidden directory operand first,
+so git dupe add -u docs/ updates privately tracked files under docs without
+hiding docs or staging publicly tracked files there. git dupe add docs/notes.md
+hides that file alone, by
 tracking it, and .gitdupe does not list it. .gitdupe can also be edited by
 hand, one literal path per line, in UTF-8: a byte order mark and a carriage
 return at the end of a line are dropped, and a file that begins with a UTF-16
@@ -49,4 +53,8 @@ becomes private one file at a time, by two commands run from the root: git
 rm --cached README.md, which stages its deletion from the project, a deletion
 every other clone receives once it is committed and pushed, and then git dupe
 add README.md, with -f where the project ignores it, which tracks it
-privately. git-dupe runs neither for you.
+privately. git-dupe runs neither for you. git dupe hide and git dupe add also
+refuse, changing nothing, any path strictly below a directory holding a .git
+entry (a nested repository, such as a public submodule checkout or an untracked
+nested clone), naming that outermost directory; hiding an untracked nested
+repository directory itself continues to work.

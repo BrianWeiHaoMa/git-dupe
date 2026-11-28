@@ -50,3 +50,11 @@ file. A literal path cannot, because one that matches a directory matches
 everything below it. The refusal names the pathspec, the directory, and the
 hidden path: give literal pathspecs instead, and -e <pattern> for what to
 keep.
+
+git dupe hide and git dupe add are refused, changing nothing, for any path
+strictly below a directory holding a .git entry (a nested repository): the
+refusal names the outermost such directory and distinguishes a public submodule
+checkout (where git-dupe does not attach) from an untracked nested repository.
+In git dupe status and git dupe add, pattern and pathspec-magic usage errors
+name literal paths or a directory first and state that git dupe git runs
+unguarded (and for add, can stage matching project files).

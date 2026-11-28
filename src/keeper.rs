@@ -52,7 +52,8 @@ pub use exposure::{Answered, beyond_a_link, ignored as publicly_ignored, link_ab
 pub use failed::Failed;
 pub use gitdupe::{NAME as GITDUPE, listed_paths};
 pub use listing::{
-    public as publicly_tracked, staged_deletions, users_index as tracked_in_the_users_index,
+    PublicStaged, public as publicly_tracked, public_staged as publicly_tracked_staged,
+    staged_deletions, users_index as tracked_in_the_users_index,
 };
 pub use region::{NotDeleted, StartingRegion, beyond_a_link as region_beyond_a_link, start};
 pub use remove::remove;

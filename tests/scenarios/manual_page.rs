@@ -455,6 +455,9 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
                 "names git dupe hide, run from the root, where that command would hide it again",
                 "A path is tracked by one repository or the other.",
                 "git dupe add never stages a file only the project's Git tracks",
+                "Under the tracked-only options (-u, -p, -e, --refresh, --renormalize), git dupe add does not hide an unhidden directory operand first",
+                "git dupe hide and git dupe add also refuse, changing nothing, any path strictly below a directory holding a .git entry",
+                "hiding an untracked nested repository directory itself continues to work.",
                 "git rm --cached README.md, which stages its deletion from the project, a deletion every other clone receives once it is committed and pushed, and then git dupe add README.md, with -f where the project ignores it, which tracks it privately.",
                 // The rename's order, which checks public tracking before hiding and moving.
                 "Before renaming a hidden directory, run git ls-files -- notes from the root: if the project tracks files there, leave those files at their public paths and move the private files separately. Otherwise hide the new name first, then move, then unhide the old name, each run from the root: git dupe hide journal/, then git dupe mv notes journal (or plain mv notes journal if the directory holds only untracked files), then git dupe unhide notes.",
@@ -551,6 +554,9 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
                 "it takes the URL of the private repository, never the project's",
                 "git dupe git for a destination you mean, which runs in an attached worktree",
                 "This is a comparison of names, not a proof that a destination is private",
+                "git dupe hide and git dupe add are refused, changing nothing, for any path strictly below a directory holding a .git entry",
+                "distinguishes a public submodule checkout (where git-dupe does not attach) from an untracked nested repository.",
+                "name literal paths or a directory first and state that git dupe git runs unguarded (and for add, can stage matching project files).",
             ],
         ),
     ];
