@@ -28,14 +28,16 @@ see a path that was hidden, a warning names it, and names git dupe hide, run
 from the root, where that command would hide it again.
 
 Before renaming a hidden directory, run git ls-files -- notes from the root: if
-the project tracks files there, leave those files at their public paths and
-move the private files separately. Otherwise hide the new name first, then
-move, then unhide the old name, each run from the root: git dupe hide journal/,
-then git dupe mv notes journal (or plain mv notes journal if the directory
-holds only untracked files), then git dupe unhide notes. No step lets the
-project's Git see a file of yours, unless a rule of the project's re-includes
-the new name, which a warning then names with its file and line; where git dupe
-hide refuses the new name, stop there: nothing has moved. git dupe mv alone
+the project tracks any path there, stop before moving, leave those files at
+their public paths, and move the private files separately. Otherwise choose a
+new name where nothing stands on disk (no file, directory, or symbolic link),
+hide it first, then move, then unhide the old name only after the move
+succeeds, each run from the root: git dupe hide journal/, then git dupe mv
+notes journal (or plain mv notes journal when nothing in the directory is
+privately tracked), then, once the move succeeds, git dupe unhide notes. No
+step lets the project's Git see a file of yours, unless a rule of the project's
+re-includes the new name, which a warning then names with its file and line;
+where git dupe hide refuses the new name, stop there: nothing has moved. git dupe mv alone
 leaves .gitdupe listing the old name, so that what the private repository does
 not track under the new one is visible to the project's Git; a hint then names
 the two commands that move the listing with it, or, where the project tracks a

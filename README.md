@@ -78,9 +78,9 @@ the project's `.gitignore` ignores is added with `-f`, as `git add` adds one.
 - **Plain `git` is not guarded.** To the project's Git your files are ignored files:
   `git clean -x` deletes them, `git stash -a` stashes them, `git add -f` makes them
   public, and a public pull or checkout that brings a file to one of their paths
-  overwrites yours. Commit first: `git dupe restore .`, from the root, brings back every
-  file the dupe tracks as last staged, over the project's file too where the project now
-  tracks the path, which a public `git add` then stages; there, read yours with
+  overwrites yours. Commit first: `git dupe restore :/` brings back every file the dupe
+  tracks as last staged from any directory, over the project's file too where the project
+  now tracks the path, which a public `git add` then stages; there, read yours with
   `git dupe show HEAD:<path>` instead, and restore the other paths by name. `npm pack`
   and a Docker build never read `.git/info/exclude`, and take them unless their own
   ignore files leave them out ([Limits](docs/how-it-works.md#limits)).

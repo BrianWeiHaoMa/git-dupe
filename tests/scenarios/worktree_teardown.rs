@@ -176,3 +176,229 @@ fn the_order_before_git_worktree_remove_leaves_no_private_work_only_there() {
         );
     });
 }
+
+#[test]
+fn multi_stash_teardown_drains_all_stashes_including_staged_only_and_index_conflict() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("project");
+        s.attached_project(&root);
+        for (path, bytes) in [
+            ("notes/a.md", &b"base a\n"[..]),
+            ("notes/b.md", b"base b\n"),
+            ("notes/c.md", b"base c\n"),
+            ("notes/d.md", b"base d\n"),
+            (".gitdupe", b"notes\n"),
+        ] {
+            write(&root, path, bytes);
+            private_add(s, &root, path);
+        }
+        private_commit(s, &root);
+        let main = Worktree::read(s, &root);
+        let wt = linked_on_branch(s, &main.root, &s.dir().join("project-stashes"), "stashes");
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+        committing(s, &main.root);
+
+        let here = &wt.root;
+        // Stash 1 (oldest): staged-only edit. After `git dupe commit`, unconditional
+        // `git dupe commit -a` exits 1, so teardown runs `commit -a` only when unstaged
+        // tracked changes remain.
+        write(here, "notes/b.md", b"staged-only b\n");
+        dupe(s, &wt, &["add", "notes/b.md"]);
+        dupe(s, &wt, &["stash", "push", "-q", "-m", "staged-only"]);
+
+        // Stash 2: both staged and unstaged edits.
+        write(here, "notes/a.md", b"staged a\n");
+        dupe(s, &wt, &["add", "notes/a.md"]);
+        write(here, "notes/a.md", b"unstaged a\n");
+        dupe(
+            s,
+            &wt,
+            &["stash", "push", "-q", "-m", "staged-and-unstaged"],
+        );
+
+        // Stash 3 (newest): staged edit on `notes/c.md` reverted in working tree plus an
+        // unstaged edit on `notes/d.md`, followed by a conflicting commit on `notes/c.md`.
+        // `stash pop --index` fails and keeps the stash entry intact (preserving the
+        // staged snapshot in `stash@{0}^2:notes/c.md`). Rather than silently discarding
+        // the staged snapshot with a plain `stash pop`, we verify the stash and its
+        // staged snapshot survive, recover both edits, commit them, and drop the entry.
+        write(here, "notes/c.md", b"stashed index c\n");
+        dupe(s, &wt, &["add", "notes/c.md"]);
+        write(here, "notes/c.md", b"base c\n");
+        write(here, "notes/d.md", b"unstaged d\n");
+        dupe(s, &wt, &["stash", "push", "-q", "-m", "index-conflict"]);
+        write(here, "notes/c.md", b"committed c\n");
+        dupe(s, &wt, &["add", "notes/c.md"]);
+        dupe(s, &wt, &["commit", "-q", "-m", "advance c"]);
+
+        let mut popped = 0;
+        let mut recovered_failed_pop_and_dropped = false;
+        let mut skipped_commit_a_on_staged_only = false;
+        while !dupe(s, &wt, &["stash", "list"]).stdout.is_empty() {
+            popped += 1;
+            let try_index = s
+                .git(["dupe", "stash", "pop", "-q", "--index"])
+                .from(here)
+                .run();
+            if try_index.end != End::Code(0) {
+                // Failed pop keeps the stash entry and its staged snapshot (`^2`).
+                let staged_snapshot = dupe(s, &wt, &["show", "stash@{0}^2:notes/c.md"]);
+                assert_eq!(staged_snapshot.stdout, b"stashed index c\n");
+                let unstaged_snapshot = dupe(s, &wt, &["show", "stash@{0}:notes/d.md"]);
+                assert_eq!(unstaged_snapshot.stdout, b"unstaged d\n");
+                write(here, "notes/c.md", &staged_snapshot.stdout);
+                write(here, "notes/d.md", &unstaged_snapshot.stdout);
+                dupe(s, &wt, &["add", "notes/c.md", "notes/d.md"]);
+                dupe(s, &wt, &["commit", "-q", "-m", "recovered-index-conflict"]);
+                dupe(s, &wt, &["stash", "drop", "-q", "stash@{0}"]);
+                recovered_failed_pop_and_dropped = true;
+                continue;
+            }
+            let has_staged = s
+                .git(["dupe", "diff", "--cached", "--quiet"])
+                .from(here)
+                .run();
+            if has_staged.end == End::Code(1) {
+                dupe(s, &wt, &["commit", "-q", "-m", &format!("staged-{popped}")]);
+            }
+            let has_unstaged = s.git(["dupe", "diff", "--quiet"]).from(here).run();
+            if has_unstaged.end == End::Code(1) {
+                dupe(
+                    s,
+                    &wt,
+                    &["commit", "-q", "-a", "-m", &format!("unstaged-{popped}")],
+                );
+            } else {
+                // Confirm that an unconditional `commit -a` would have exited 1 here.
+                let redundant = s
+                    .git(["dupe", "commit", "-q", "-a", "-m", "redundant"])
+                    .from(here)
+                    .run();
+                assert_eq!(redundant.end, End::Code(1), "{redundant:?}");
+                skipped_commit_a_on_staged_only = true;
+            }
+        }
+        assert_eq!(popped, 3);
+        assert!(recovered_failed_pop_and_dropped);
+        assert!(skipped_commit_a_on_staged_only);
+        assert!(dupe(s, &wt, &["stash", "list"]).stdout.is_empty());
+
+        dupe(
+            s,
+            &wt,
+            &["push", "-q", "origin", "HEAD:refs/heads/stashes-back"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "-q", "stashes-back"]);
+        for (revision, expected) in [
+            ("HEAD:notes/a.md", &b"unstaged a\n"[..]),
+            ("HEAD~2:notes/a.md", b"staged a\n"),
+            ("HEAD:notes/b.md", b"staged-only b\n"),
+            ("HEAD:notes/c.md", b"stashed index c\n"),
+            ("HEAD:notes/d.md", b"unstaged d\n"),
+        ] {
+            let shown = main.private(s).git(["show", revision]).succeeds();
+            assert_eq!(shown.stdout, expected, "{revision}");
+        }
+    });
+}
+
+#[test]
+fn multi_worktree_hand_back_from_detached_head_and_concurrent_worktrees() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("project");
+        s.attached_project(&root);
+        for (path, bytes) in [("notes/a.md", &b"base\n"[..]), (".gitdupe", b"notes\n")] {
+            write(&root, path, bytes);
+            private_add(s, &root, path);
+        }
+        private_commit(s, &root);
+        let main = Worktree::read(s, &root);
+        committing(s, &main.root);
+
+        let wt1 = linked_on_branch(s, &main.root, &s.dir().join("project-agent-1"), "wt-one");
+        let wt2 = linked_on_branch(s, &main.root, &s.dir().join("project-agent-2"), "wt-two");
+        for wt in [&wt1, &wt2] {
+            dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+            committing(s, &wt.root);
+        }
+
+        // Worktree 1 on a detached HEAD: unqualified `HEAD:agent-one` fails, while full
+        // `HEAD:refs/heads/agent-one` succeeds.
+        dupe(s, &wt1, &["switch", "-q", "--detach"]);
+        write(&wt1.root, "notes/wt1.md", b"from wt1\n");
+        dupe(s, &wt1, &["add", "notes/wt1.md"]);
+        dupe(s, &wt1, &["commit", "-q", "-m", "wt1 detached commit"]);
+        let short = s
+            .git(["dupe", "push", "-q", "origin", "HEAD:agent-one"])
+            .from(&wt1.root)
+            .run();
+        assert_ne!(short.end, End::Code(0), "{short:?}");
+        dupe(
+            s,
+            &wt1,
+            &["push", "-q", "origin", "HEAD:refs/heads/agent-one"],
+        );
+
+        // Worktree 2 concurrently pushing to the same name is rejected; choosing its own
+        // fresh unused name succeeds.
+        write(&wt2.root, "notes/wt2.md", b"from wt2\n");
+        dupe(s, &wt2, &["add", "notes/wt2.md"]);
+        dupe(s, &wt2, &["commit", "-q", "-m", "wt2 commit"]);
+        let collision = s
+            .git(["dupe", "push", "-q", "origin", "HEAD:refs/heads/agent-one"])
+            .from(&wt2.root)
+            .run();
+        assert_eq!(collision.end, End::Code(1), "{collision:?}");
+        dupe(
+            s,
+            &wt2,
+            &["push", "-q", "origin", "HEAD:refs/heads/agent-two"],
+        );
+
+        // Main worktree merges both distinct branches cleanly.
+        dupe_succeeds(s, &main.root, &["merge", "-q", "agent-one"]);
+        dupe_succeeds(
+            s,
+            &main.root,
+            &["merge", "-q", "-m", "merge wt2", "agent-two"],
+        );
+        assert_eq!(
+            fs::read(main.root.join("notes/wt1.md")).unwrap(),
+            b"from wt1\n"
+        );
+        assert_eq!(
+            fs::read(main.root.join("notes/wt2.md")).unwrap(),
+            b"from wt2\n"
+        );
+
+        // When a tag in main shares the branch name, `git dupe merge refs/heads/<name>`
+        // disambiguates the branch from the tag.
+        dupe_succeeds(s, &main.root, &["tag", "shared-name"]);
+        write(&wt2.root, "notes/wt2-tag.md", b"disambiguated\n");
+        dupe(s, &wt2, &["add", "notes/wt2-tag.md"]);
+        dupe(s, &wt2, &["commit", "-q", "-m", "wt2 tag collision"]);
+        dupe(
+            s,
+            &wt2,
+            &["push", "-q", "origin", "HEAD:refs/heads/shared-name"],
+        );
+        dupe_succeeds(
+            s,
+            &main.root,
+            &[
+                "merge",
+                "-q",
+                "-m",
+                "merge disambiguated",
+                "refs/heads/shared-name",
+            ],
+        );
+        assert_eq!(
+            fs::read(main.root.join("notes/wt2-tag.md")).unwrap(),
+            b"disambiguated\n"
+        );
+    });
+}

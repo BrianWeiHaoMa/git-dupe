@@ -182,7 +182,8 @@ fn help_clone_prints_its_text_anywhere_without_running_git() {
             "\"git dupe detach\"",
             "\"git dupe detach --force\"",
             "\"git dupe clone\" start over",
-            r#"URL may be "$(git rev-parse --git-common-dir)/dupe", the main one's: then "git dupe push origin HEAD:refs/heads/<name>" hands work back, and "git dupe merge <name>" in the main worktree takes it."#,
+            r#"URL may be "$(git rev-parse --git-common-dir)/dupe" (an attached main one's): commit, pick a fresh <name> per worktree no branch or tag there has, "git dupe push origin HEAD:refs/heads/<name>" hands work back, and "git dupe merge <name>" in the main worktree takes it."#,
+            r#"if the project tracks a path at or below it, "git dupe show HEAD:<path>" reads ours."#,
         ] {
             assert!(words.contains(phrase), "missing {phrase}: {words}");
         }
@@ -262,7 +263,7 @@ fn general_help_names_hidden_paths_stash_alternatives_and_recovery() {
             "git clean -x",
             "git stash -a",
             "git add -f",
-            "git dupe restore .",
+            "git dupe restore :/",
             "git dupe git",
         ] {
             assert!(holds(&general, phrase.as_bytes()), "missing {phrase}");
@@ -291,7 +292,7 @@ fn general_help_names_hidden_paths_stash_alternatives_and_recovery() {
             "git clean -x deletes private files,",
             "git stash -a stashes them,",
             "git add -f makes them public; commit first:",
-            r#""git dupe restore ." brings back what was staged."#,
+            r#""git dupe restore :/" recovers what was staged."#,
             // Each worktree on its own, what removing a linked one takes with it, and the
             // order before it, which the page spells out: Git's own guard there deletes
             // ignored files without a word, so the look lists them, a warning names a path

@@ -17,9 +17,15 @@ what git-dupe runs and writes, and [Questions](questions.md) the usual doubts.
   and scripts in one Git repository of the team's, at paths a project does not track
   itself. In a clone of any project, `git dupe clone <kit-url>` brings them in, hidden
   from that project, and `git dupe pull` takes the kit's updates; what you add on top
-  goes on a branch or a remote of your own, as in any Git repository. `git dupe clone`
-  keeps a file the project already has at one of the kit's paths, as it is, and names it
-  in a warning.
+  goes on a branch or a remote of your own, as in any Git repository. After adding a
+  personal remote (`git dupe remote add personal <url>`), set
+  `git dupe config remote.pushDefault personal` (unless a branch sets
+  `branch.<name>.pushRemote`, or name the remote on each push) so that bare
+  `git dupe push` sends your files to `personal` rather than to the shared kit on
+  `origin`; once your branch also holds personal commits, set
+  `git dupe config pull.rebase false` (or `true`) to pull later kit updates cleanly.
+  `git dupe clone` keeps a file the project already has at one of the kit's paths, as it
+  is, and names it in a warning.
 - **Notes, plans, and scratch scripts that follow you.** A `notes/` and a `scripts/` of
   your own in each project, with the history of your thinking, on every machine you work
   on, and never in a pull request by accident.
@@ -32,7 +38,10 @@ what git-dupe runs and writes, and [Questions](questions.md) the usual doubts.
   ([Questions](questions.md) has the commands).
 - **Agents and scripts.** git-dupe adds no prompts of its own. `git dupe status
   --porcelain` lists the changes under the hidden paths, a refusal is one `fatal:` line
-  with exit status 128, and a usage error exits 129.
+  with exit status 128, and a usage error exits 129. In a setup script that may run more
+  than once, `git dupe init` is already safe to rerun, and in a POSIX shell (Git Bash on
+  Windows) adding a remote is rerunnable as
+  `git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin <url>`.
 
 ## Compared with what you may already use
 

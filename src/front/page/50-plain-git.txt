@@ -13,18 +13,21 @@ the project's .gitignore names the path. Both repositories then track the
 path, and every git dupe command warns of it until one of them stops tracking
 it. Checking out a branch without the file deletes it again.
 
-What comes back is what the private repository holds: run from the root, git
-dupe restore . brings back every privately tracked file as last staged, the
-committed content or, where an edit was staged, the staged one. An edit never
-staged is gone. git dupe status shows what differs. Commit private work
-before a public pull or checkout, and before git clean -x.
+What comes back is what the private repository holds: from the root or any
+subdirectory, git dupe restore :/ brings back every privately tracked file as
+last staged, the committed content or, where an edit was staged, the staged
+one. An edit never staged is gone after git clean -x or an overwriting checkout
+(after git stash -a, the project's stash still holds the files it removed).
+git dupe status shows what differs. Commit private work before a public pull or
+checkout, and before git clean -x.
 
-At a path both repositories track, the file on disk is the project's, and a
-public git add stages whatever stands there: git dupe restore . writes the
-private version over it too, as git dupe restore of that path does, a change
-to the project's file that git status then shows. There, git dupe show
-HEAD:<path> prints the private version instead, to keep under another path,
-and the other paths are restored by naming them. The warning names the ways
+At a path both repositories track, or where a project file stands at a private
+directory, the file on disk is the project's, and a public git add stages
+whatever stands there: git dupe restore :/ writes the private version over it
+too, as git dupe restore of that path does, a change to the project's file that
+git status then shows. There, git dupe show HEAD:<path> prints the private
+version instead, to keep under another path, and the other paths are restored
+by naming them. The warning names the ways
 out, each run from the root: git dupe rm --cached -- <path> stops the private
 repository tracking the path, and git rm --cached -- <path> stops the
 project's, which a public commit then records as the file's removal from the

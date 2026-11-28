@@ -65,6 +65,21 @@ Every change a user of git-dupe would notice, newest first, in the form of
   branch, now names stash entries (`git dupe stash pop`/`drop`), tags
   (`git dupe push <remote> <tag>~0:refs/heads/<name>` and `refs/tags/<tag>`), and detached
   `HEAD` (`git dupe push <remote> HEAD:refs/heads/<name>`) alongside branches.
+- Updated literal recipes across `git dupe help`, `git-dupe(1)`, `README.md`,
+  `docs/questions.md`, `docs/use-cases.md`, and `docs/how-it-works.md`: recovery from
+  plain `git clean -x` or an overwriting checkout now teaches `git dupe restore :/` (so it
+  works from any subdirectory as well as the root); linked-worktree hand-back uses full
+  `HEAD:refs/heads/<name>` with a fresh unused name per worktree; worktree teardown
+  repeats `git dupe stash pop --index` until `git dupe stash list` is empty (handling
+  pop failures and staged-only stashes) and keeps `"under the hidden paths"` in step 1;
+  hidden-directory rename notes checking `git ls-files -- <old>` first, using plain `mv`
+  when nothing in the directory is privately tracked, and running `git dupe unhide` only
+  after the move succeeds; both-tracked path release notes restoring the project's file
+  with `git restore -- <path>` after `git dupe pull` on another machine; `docs/use-cases.md`
+  adds `git dupe config remote.pushDefault personal` for team agent kits and the
+  rerunnable `git dupe remote get-url origin || git dupe remote add origin <url>` idiom;
+  and `git dupe help clone` clarifies `"at or below it"` for where `clone`'s warning
+  withholds `restore` and offers `show HEAD:<path>`.
 
 ### Fixed
 

@@ -17,7 +17,7 @@ pull, fetch, remote, or clone naming the project's repository or a remote of it
 ("git dupe git" if meant, "git dupe remote remove" or "git dupe config
 --unset-all" for a private remote/group). Plain git is not guarded: git clean -x
 deletes private files, git stash -a stashes them, git add -f makes them public;
-commit first: "git dupe restore ." brings back what was staged. Each worktree is
+commit first: "git dupe restore :/" recovers what was staged. Each worktree is
 attached on its own; git worktree remove deletes its private repository: first,
 there, commit each file "git dupe status -s -uall" lists or a warning names (add
 -f if ignored), each stash entry, and push. Git 2.43.0 or newer, below 3.0.0.

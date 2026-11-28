@@ -1,0 +1,371 @@
+//! Literal recipes and recovery instructions across `README.md`, `docs/questions.md`,
+//! `docs/use-cases.md`, and `docs/how-it-works.md`: the published phrases stay present
+//! (with `README.md` within 120 lines), and each recipe holds when executed literally
+//! across the listed Git releases.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::Path;
+
+use crate::harness::{
+    End, as_git_spells, committing, dupe_succeeds, private_add, private_commit, public_status,
+    region_rules, under_each_release, without_maintenance, write,
+};
+
+fn read_doc(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    fs::read_to_string(&path).unwrap_or_else(|cause| panic!("{}: {cause}", path.display()))
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn published_docs_carry_the_literal_recipes() {
+    let how = collapse_whitespace(&read_doc("docs/how-it-works.md"));
+    assert!(how.contains("`git dupe restore :/`"), "{how}");
+    assert!(!how.contains("`git dupe restore .`"), "{how}");
+
+    let questions = collapse_whitespace(&read_doc("docs/questions.md"));
+    for phrase in [
+        "`git dupe push origin HEAD:refs/heads/agent`",
+        "choosing a fresh name no branch or tag there has",
+        "`git dupe merge agent`",
+        "`git dupe merge refs/heads/agent`",
+        "lists what no commit holds under the hidden paths",
+        "repeat `git dupe stash pop --index`",
+        "`git dupe stash drop`",
+        "retry without `--index` only if nothing staged differs from the working tree",
+        "`git dupe commit -a` where unstaged tracked changes remain",
+        "until `git dupe stash list` is empty",
+        "`git ls-files -- notes`",
+        "choose a new name where nothing stands on disk",
+        "(or plain `mv notes journal` when nothing in the directory is privately tracked)",
+        "only after the move succeeds",
+        "where `git dupe hide` refuses the new name, stop there: nothing has moved.",
+        "`git dupe restore :/`",
+        "the project's stash still holds the removed files",
+        "can delete the project's file from disk there",
+        "`git restore -- <path>` brings it back",
+    ] {
+        assert!(
+            questions.contains(phrase),
+            "docs/questions.md missing {phrase:?}"
+        );
+    }
+    assert!(
+        !questions.contains("HEAD:agent`"),
+        "docs/questions.md still carries unqualified HEAD:agent"
+    );
+
+    let use_cases = collapse_whitespace(&read_doc("docs/use-cases.md"));
+    for phrase in [
+        "`git dupe config remote.pushDefault personal`",
+        "`branch.<name>.pushRemote`",
+        "`git dupe config pull.rebase false`",
+        "in a POSIX shell (Git Bash on Windows)",
+        "`git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin <url>`",
+    ] {
+        assert!(
+            use_cases.contains(phrase),
+            "docs/use-cases.md missing {phrase:?}"
+        );
+    }
+}
+
+#[test]
+fn restore_from_a_nested_subdirectory_recovers_root_and_nested_private_files() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("project");
+        s.attached_project(&root);
+        // Keep a publicly tracked file in the nested subdirectory so `git clean -fdx`
+        // leaves the directory standing for the user to run `git dupe restore :/` from.
+        write(&root, "packages/web/app.txt", b"public app\n");
+        s.git(["add", "packages/web/app.txt"])
+            .from(&root)
+            .succeeds();
+        s.commit_public(&root);
+
+        write(&root, "notes/root-plan.md", b"root committed\n");
+        dupe_succeeds(s, &root, &["add", "notes/"]);
+        write(&root, "packages/web/local.md", b"nested private\n");
+        dupe_succeeds(s, &root, &["add", "packages/web/local.md"]);
+        private_commit(s, &root);
+
+        // Stage an edit to `notes/root-plan.md` to confirm `restore :/` brings back
+        // staged content as well as committed files.
+        write(&root, "notes/root-plan.md", b"root staged\n");
+        dupe_succeeds(s, &root, &["add", "notes/root-plan.md"]);
+
+        // Plain `git clean -fdx` removes `.gitdupe`, root `notes/`, and nested private files.
+        s.git(["clean", "-fdx"]).from(&root).succeeds();
+        for gone in [".gitdupe", "notes/root-plan.md", "packages/web/local.md"] {
+            assert!(
+                fs::symlink_metadata(root.join(gone)).is_err(),
+                "{gone} survived plain git clean -fdx"
+            );
+        }
+
+        // Running `git dupe restore :/` from the nested subdirectory restores root
+        // `.gitdupe`, root `notes/`, and nested private files alike.
+        let nested = root.join("packages/web");
+        let restored = s.git(["dupe", "restore", ":/"]).from(&nested).run();
+        assert_eq!(restored.end, End::Code(0), "{restored:?}");
+        assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"notes\n");
+        assert_eq!(
+            fs::read(root.join("notes/root-plan.md")).unwrap(),
+            b"root staged\n"
+        );
+        assert_eq!(
+            fs::read(root.join("packages/web/local.md")).unwrap(),
+            b"nested private\n"
+        );
+        assert!(public_status(s, &root).is_empty());
+        assert_eq!(
+            region_rules(&root),
+            [&b"/.gitdupe"[..], b"/notes", b"/packages/web/local.md"]
+        );
+    });
+}
+
+#[test]
+fn untracked_only_hidden_directory_rename_uses_plain_mv_and_checks_public_files_first() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("untracked-only");
+        s.attached_project(&root);
+        dupe_succeeds(s, &root, &["hide", "notes/"]);
+        write(&root, "notes/draft.md", b"untracked draft\n");
+        assert!(public_status(s, &root).is_empty());
+
+        // Step 0: check `git ls-files -- notes` from the root (empty: safe to move).
+        let tracked = s.git(["ls-files", "--", "notes"]).from(&root).succeeds();
+        assert!(tracked.stdout.is_empty(), "{tracked:?}");
+
+        // Confirm why the recipe specifies plain `mv` when nothing in `notes/` is
+        // privately tracked: `git dupe mv` exits 128 on an untracked-only directory.
+        dupe_succeeds(s, &root, &["hide", "journal/"]);
+        let git_mv = s.git(["dupe", "mv", "notes", "journal"]).from(&root).run();
+        assert_eq!(git_mv.end, End::Code(128), "{git_mv:?}");
+        // Not running `unhide` after the failed move keeps `notes/draft.md` hidden.
+        assert!(public_status(s, &root).is_empty());
+
+        // Plain move between the same `hide` and `unhide`, then `unhide` only after
+        // the move succeeds.
+        fs::rename(root.join("notes"), root.join("journal")).unwrap();
+        assert!(public_status(s, &root).is_empty());
+        dupe_succeeds(s, &root, &["unhide", "notes"]);
+        assert!(public_status(s, &root).is_empty());
+        assert_eq!(
+            fs::read(root.join("journal/draft.md")).unwrap(),
+            b"untracked draft\n"
+        );
+        assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"journal\n");
+
+        // Mixed directory: `git ls-files -- notes` catches a publicly tracked file under
+        // the old name before hiding or moving so pre-hiding `journal/` cannot swallow it.
+        let mixed = s.dir().join("mixed");
+        s.attached_project(&mixed);
+        dupe_succeeds(s, &mixed, &["hide", "notes/"]);
+        write(&mixed, "notes/draft.md", b"private draft\n");
+        write(&mixed, "notes/shared.md", b"public file\n");
+        s.git(["add", "-f", "notes/shared.md"])
+            .from(&mixed)
+            .succeeds();
+        s.commit_public(&mixed);
+        let listed = s.git(["ls-files", "--", "notes"]).from(&mixed).succeeds();
+        assert_eq!(listed.stdout, b"notes/shared.md\n", "{listed:?}");
+    });
+}
+
+#[test]
+fn releasing_a_both_tracked_path_and_pulling_elsewhere_recovers_with_git_restore() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let public_remote = s.dir().join("public.git");
+        let private_remote = s.dir().join("private.git");
+        s.git([
+            OsStr::new("init"),
+            OsStr::new("-q"),
+            OsStr::new("--bare"),
+            OsStr::new("-b"),
+            OsStr::new("main"),
+            private_remote.as_os_str(),
+        ])
+        .succeeds();
+
+        let clone_a = s.dir().join("clone-a");
+        s.attached_project(&clone_a);
+        committing(s, &clone_a);
+        write(&clone_a, "docs/guide.md", b"project guide\n");
+        s.git(["add", "docs/guide.md"]).from(&clone_a).succeeds();
+        s.commit_public(&clone_a);
+
+        // Publish the public repository so clone B shares its history.
+        s.git([
+            OsStr::new("clone"),
+            OsStr::new("-q"),
+            OsStr::new("--bare"),
+            clone_a.as_os_str(),
+            public_remote.as_os_str(),
+        ])
+        .succeeds();
+        let clone_b = s.dir().join("clone-b");
+        s.public_clone(&public_remote, &clone_b);
+
+        // Make `docs/guide.md` privately tracked on clone A (as happens when a public
+        // file arrives at a privately tracked path) and push to the private remote.
+        private_add(s, &clone_a, "docs/guide.md");
+        private_commit(s, &clone_a);
+        let private_url = as_git_spells(&private_remote);
+        dupe_succeeds(s, &clone_a, &["remote", "add", "origin", &private_url]);
+        dupe_succeeds(s, &clone_a, &["push", "-q", "-u", "origin", "HEAD"]);
+
+        // Clone B attaches from the same private remote, so both clones track `docs/guide.md`
+        // in both repositories.
+        dupe_succeeds(s, &clone_b, &["clone", &private_url]);
+        committing(s, &clone_b);
+        assert_eq!(
+            fs::read(clone_b.join("docs/guide.md")).unwrap(),
+            b"project guide\n"
+        );
+
+        // Clone A releases the path privately, commits, and pushes.
+        dupe_succeeds(s, &clone_a, &["rm", "--cached", "--", "docs/guide.md"]);
+        dupe_succeeds(s, &clone_a, &["commit", "-q", "-m", "release guide"]);
+        dupe_succeeds(s, &clone_a, &["push", "-q"]);
+
+        // Clone B pulls: `git dupe pull` deletes the project's file from disk there, and
+        // `git restore -- docs/guide.md` brings it back cleanly.
+        dupe_succeeds(s, &clone_b, &["pull", "-q"]);
+        assert!(
+            !clone_b.join("docs/guide.md").exists(),
+            "dupe pull removes the released path from disk"
+        );
+        assert_eq!(public_status(s, &clone_b), b" D docs/guide.md\n");
+
+        s.git(["restore", "--", "docs/guide.md"])
+            .from(&clone_b)
+            .succeeds();
+        assert_eq!(
+            fs::read(clone_b.join("docs/guide.md")).unwrap(),
+            b"project guide\n"
+        );
+        assert!(public_status(s, &clone_b).is_empty());
+    });
+}
+
+#[test]
+fn team_kit_push_default_pushes_to_personal_while_pulling_from_kit() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let kit = s.dir().join("kit.git");
+        let personal = s.dir().join("personal.git");
+        for bare in [&kit, &personal] {
+            s.git([
+                OsStr::new("init"),
+                OsStr::new("-q"),
+                OsStr::new("--bare"),
+                OsStr::new("-b"),
+                OsStr::new("main"),
+                bare.as_os_str(),
+            ])
+            .succeeds();
+        }
+        let kit_url = as_git_spells(&kit);
+        let personal_url = as_git_spells(&personal);
+
+        // Seed the shared team kit from a maintainer workspace.
+        let maintainer = s.dir().join("maintainer");
+        s.attached_project(&maintainer);
+        committing(s, &maintainer);
+        write(&maintainer, "notes/kit.md", b"team kit v1\n");
+        dupe_succeeds(s, &maintainer, &["add", "notes/"]);
+        dupe_succeeds(s, &maintainer, &["commit", "-q", "-m", "kit v1"]);
+        dupe_succeeds(s, &maintainer, &["remote", "add", "origin", &kit_url]);
+        dupe_succeeds(s, &maintainer, &["push", "-q", "-u", "origin", "HEAD"]);
+        let kit_head_before = s
+            .git(["rev-parse", "refs/heads/main"])
+            .from(&kit)
+            .succeeds()
+            .stdout;
+
+        // Developer clones the kit, adds `personal`, and sets `remote.pushDefault personal`.
+        let dev = s.dir().join("dev");
+        s.unattached_project(&dev);
+        dupe_succeeds(s, &dev, &["clone", &kit_url]);
+        committing(s, &dev);
+        dupe_succeeds(s, &dev, &["remote", "add", "personal", &personal_url]);
+        dupe_succeeds(s, &dev, &["config", "remote.pushDefault", "personal"]);
+        dupe_succeeds(s, &dev, &["config", "pull.rebase", "false"]);
+
+        // Bare `git dupe push` sends personal work to `personal`, leaving `kit` untouched.
+        write(&dev, "notes/mine.md", b"personal note\n");
+        dupe_succeeds(s, &dev, &["add", "notes/mine.md"]);
+        dupe_succeeds(s, &dev, &["commit", "-q", "-m", "personal note"]);
+        dupe_succeeds(s, &dev, &["push", "-q"]);
+
+        assert_eq!(
+            s.git(["rev-parse", "refs/heads/main"])
+                .from(&kit)
+                .succeeds()
+                .stdout,
+            kit_head_before,
+            "bare git dupe push must not push personal commits to the shared kit"
+        );
+        let personal_file = s
+            .git(["show", "refs/heads/main:notes/mine.md"])
+            .from(&personal)
+            .succeeds();
+        assert_eq!(personal_file.stdout, b"personal note\n");
+
+        // Maintainer publishes a kit update; bare `git dupe pull` pulls it from `origin`.
+        write(&maintainer, "notes/kit-v2.md", b"team kit v2\n");
+        dupe_succeeds(s, &maintainer, &["add", "notes/kit-v2.md"]);
+        dupe_succeeds(s, &maintainer, &["commit", "-q", "-m", "kit v2"]);
+        dupe_succeeds(s, &maintainer, &["push", "-q"]);
+
+        dupe_succeeds(s, &dev, &["pull", "-q", "--no-edit"]);
+        assert_eq!(
+            fs::read(dev.join("notes/kit-v2.md")).unwrap(),
+            b"team kit v2\n"
+        );
+        assert_eq!(
+            fs::read(dev.join("notes/mine.md")).unwrap(),
+            b"personal note\n"
+        );
+    });
+}
+
+#[test]
+fn rerunnable_remote_setup_idiom_is_idempotent_across_runs() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("project");
+        s.attached_project(&root);
+        let remote = s.dir().join("private.git");
+        s.bare_repository(&remote);
+        let url = as_git_spells(&remote);
+
+        let script =
+            r#"git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin "$1""#;
+        for run in 1..=2 {
+            let output = s
+                .program(s.shell(), ["-c", script, "_", &url])
+                .from(&root)
+                .run();
+            assert_eq!(output.end, End::Code(0), "run {run}: {output:?}");
+        }
+        let configured = dupe_succeeds(s, &root, &["remote", "get-url", "origin"]);
+        assert_eq!(configured.stdout, format!("{url}\n").as_bytes());
+
+        // Confirm that bare `git dupe remote add origin <url>` fails with exit 3 on rerun.
+        let bare = s
+            .git(["dupe", "remote", "add", "origin", &url])
+            .from(&root)
+            .run();
+        assert_eq!(bare.end, End::Code(3), "{bare:?}");
+    });
+}

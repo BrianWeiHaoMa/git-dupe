@@ -72,3 +72,17 @@ fn the_quick_start_says_what_the_remote_is_and_how_clone_names_a_branch_before_t
     assert_eq!(parts[3], "sh\ngit dupe clone <url>\n");
     assert!(!parts[1].contains("clone"), "{}", parts[1]);
 }
+
+#[test]
+fn the_readme_stays_within_120_lines_and_teaches_root_wide_restore() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.lines().count() <= 120,
+        "README.md has {} lines (max 120)",
+        text.lines().count()
+    );
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("`git dupe restore :/`"), "{flat}");
+    assert!(!flat.contains("`git dupe restore .`"), "{flat}");
+}

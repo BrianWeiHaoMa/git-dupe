@@ -79,6 +79,7 @@ mod detach_push_url_remote;
 mod detach_refusals;
 mod detach_unpushed_remedies;
 mod docs;
+mod docs_recipes;
 mod done_when;
 mod done_when_bare_worktrees;
 mod done_when_two_machines;

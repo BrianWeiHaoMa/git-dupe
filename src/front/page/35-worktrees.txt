@@ -9,14 +9,16 @@ a request for help, --version, and a usage error, is refused naming git dupe
 clone and git dupe init.
 
 Private work moves between worktrees as it moves between machines. In a linked
-worktree, git dupe clone "$(git rev-parse --git-common-dir)/dupe" attaches it
-from the main worktree's private repository: .gitdupe and the private files
-appear, and a file already there is kept, as on a second machine. Commit there,
-and git dupe push origin HEAD:agent puts the branch agent in the main
-worktree's private repository, where git dupe merge agent, run in the main
-worktree, takes it. Attached instead by git dupe clone of the private remote, a
-linked worktree moves its work through that remote with git dupe push and git
-dupe pull.
+worktree, where the main worktree is attached, git dupe clone
+"$(git rev-parse --git-common-dir)/dupe" attaches it from the main worktree's
+private repository: .gitdupe and the private files appear, and a file already
+there is kept, as on a second machine. Commit there, and git dupe push origin
+HEAD:refs/heads/agent puts the branch agent in the main worktree's private
+repository (each worktree choosing a fresh name no branch or tag there has),
+where git dupe merge agent, run in the main worktree, takes it (or git dupe
+merge refs/heads/agent if a tag shares the name). Attached instead by git dupe
+clone of the private remote, a linked worktree moves its work through that
+remote with git dupe push and git dupe pull.
 
 After git worktree move, git-dupe goes on working in the linked worktree as
 before. Plain Git, given its private repository with --git-dir, finds the
@@ -55,9 +57,12 @@ worktree:
      worktree does not hide it: git dupe add <path>, with -f where Git
      says the project ignores it, then git dupe commit, keeps it.
   3. git dupe stash list lists the stash entries, and a push sends none:
-     git dupe stash pop --index puts the newest back as it was stashed,
-     what was staged staged again, and git dupe commit, where something
-     is staged, then git dupe commit -a keep it.
+     repeat git dupe stash pop --index (which restores what was staged;
+     if pop fails, Git keeps the entry: resolve, commit, and run git dupe
+     stash drop, or retry without --index if nothing staged differs from
+     the working tree), running git dupe commit where something is staged
+     and git dupe commit -a where unstaged tracked changes remain, until
+     git dupe stash list is empty.
   4. git dupe fetch --all --prune, then git dupe log HEAD --branches
      --tags --not --remotes, lists the commits no remote-tracking branch
      holds, on HEAD, a branch, or a tag. git dupe push origin <branch>
