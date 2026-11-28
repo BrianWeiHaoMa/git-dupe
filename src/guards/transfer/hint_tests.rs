@@ -115,11 +115,15 @@ fn hand_back_source_carries_single_refspec_and_withholds_deletions_or_wildcards(
         ),
         Some(HandBackSource::Head)
     );
-    // Dry-run flag detection stops at `--`.
+    // Dry-run and delete flag detection stop at `--`.
     assert!(pushes_dry_run(&words(&["--dry-run", "origin/main"])));
     assert!(pushes_dry_run(&words(&["-n", "origin/main"])));
     assert!(!pushes_dry_run(&words(&["origin/main"])));
     assert!(!pushes_dry_run(&words(&["--", "-n"])));
+    assert!(pushes_delete(&words(&["--delete", "origin/main"])));
+    assert!(pushes_delete(&words(&["-d", "origin/main"])));
+    assert!(!pushes_delete(&words(&["origin/main"])));
+    assert!(!pushes_delete(&words(&["--", "-d"])));
 
     // Deletions, wildcards, negative refspecs, `--tags` alone, and non-plain options: withheld.
     for typed in [

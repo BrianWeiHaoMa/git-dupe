@@ -528,7 +528,7 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
                 "gets a hint naming git dupe add <path> and git dupe rm <path> for an ordinary filename, and git --literal-pathspecs dupe git add -- <path> or git --literal-pathspecs dupe rm -- <path>",
                 "A checkout -m given paths re-creates their conflicts and switches no branch: it gets no hint.",
                 "after a git dupe mv that moves a directory .gitdupe lists to a place nothing hides, it names git dupe hide of the new name and then git dupe unhide of the old",
-                "where the project tracks a path under the old name or under the new name, which git dupe hide refuses, it names the git dupe mv that moves it back.",
+                "where the project tracks a path under the old name (so hiding the new one could hide a publicly tracked file) or under the new name (which git dupe hide refuses), it names the git dupe mv that moves it back.",
             ],
         ),
         (

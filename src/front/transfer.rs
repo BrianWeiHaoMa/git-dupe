@@ -325,8 +325,12 @@ fn refused(
     after: &[&[u8]],
     places: &Places,
 ) -> Option<Refused> {
+    let plain = transfer::read_plainly(Transfer::Push, after);
+    if plain && transfer::pushes_delete(after) {
+        return None;
+    }
     if let Repository::Alone(word) = given
-        && transfer::read_plainly(Transfer::Push, after)
+        && plain
         && let Some((remote, refspec)) = transfer::push_looks_like_ref(records, word)
         && !places.exists_as_local_or_is_url(word)
     {

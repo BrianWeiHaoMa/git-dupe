@@ -66,8 +66,9 @@ status are unchanged:
 
 A push given <remote>/<refspec> alone that exits 128, where <remote> is a
 configured private remote, <remote>/<refspec> is neither a configured remote
-nor an existing local path, and the push options are read plainly, gets a hint
-naming git dupe push <remote> <refspec> (preserving --dry-run when typed). A
+nor an existing local path, and the push options are read plainly without -d or
+--delete, gets a hint naming git dupe push <remote> <refspec> (preserving
+--dry-run when typed). A
 push or pull on a branch with no upstream, or a push to an upstream of another
 name, gets its hint where Git refuses it given no refspec and either no remote
 or the branch's own: its branch.<name>.remote, or, for a push where that is
@@ -116,6 +117,6 @@ One hint answers no message of Git's: after a git dupe mv that moves a
 directory .gitdupe lists to a place nothing hides, it names git dupe hide of
 the new name and then git dupe unhide of the old, run from the root, which
 move the listing with it, or, where a name holds *, ?, or [, the edit of
-.gitdupe that does; where the project tracks a path under the old name or under
-the new name, which git dupe hide refuses, it names the git dupe mv that moves
-it back.
+.gitdupe that does; where the project tracks a path under the old name (so
+hiding the new one could hide a publicly tracked file) or under the new name
+(which git dupe hide refuses), it names the git dupe mv that moves it back.

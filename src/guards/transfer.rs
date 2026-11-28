@@ -541,6 +541,14 @@ pub fn pushes_dry_run(words: &[&[u8]]) -> bool {
         .any(|&word| matches!(word, b"-n" | b"--dry-run"))
 }
 
+/// Whether `words` (those after `push`) contain `-d` or `--delete` before the first `--`.
+pub fn pushes_delete(words: &[&[u8]]) -> bool {
+    words
+        .iter()
+        .take_while(|&&word| word != b"--")
+        .any(|&word| matches!(word, b"-d" | b"--delete"))
+}
+
 /// How one push refspec classifies for hand-back: `Single(source)` for a single non-wildcard
 /// update whose source holds no colon, `Multi` for a matching refspec (`:` or `+:`) or a
 /// colon-bearing revision expression (`:/msg:dst`), or `None` for a deletion, negative, or

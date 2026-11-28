@@ -126,11 +126,13 @@ fn literal_slash_remote_unconfigured_prefix_empty_branch_or_local_path_gets_no_r
         );
         dupe(s, root, &["push", "-q", "-u", "origin", "main"]);
 
-        // Unconfigured prefix, empty branch suffix, or a refspec present: no hint.
+        // Unconfigured prefix, empty branch suffix, deletion flags, or a refspec present: no hint.
         for words in [
             &["push", "bogus/main"][..],
             &["push", "origin/"],
             &["push", "origin/main", "main"],
+            &["push", "-d", "origin/main"],
+            &["push", "--delete", "origin/main"],
         ] {
             let out = unhinted(s, root, words);
             assert_eq!(out.end, End::Code(128), "{words:?}: {out:?}");
@@ -159,5 +161,16 @@ fn literal_slash_remote_unconfigured_prefix_empty_branch_or_local_path_gets_no_r
         let local_dot_git = unhinted(s, root, &["push", "origin/other"]);
         assert_eq!(local_dot_git.end, End::Code(128), "{local_dot_git:?}");
         fs::remove_dir_all(root.join("origin")).unwrap();
+
+        // Deletion flags on a detached HEAD also suppress unrelated detached-HEAD advice.
+        dupe(s, root, &["checkout", "-q", "--detach"]);
+        for words in [
+            &["push", "-d", "origin/main"][..],
+            &["push", "--delete", "origin/main"],
+            &["push", "-n", "-d", "origin/main"],
+        ] {
+            let out = unhinted(s, root, words);
+            assert_eq!(out.end, End::Code(128), "{words:?}: {out:?}");
+        }
     });
 }
