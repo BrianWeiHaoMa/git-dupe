@@ -96,12 +96,9 @@ fn the_words_admit_or_keep_away_each_family() {
     for typed in admitting {
         assert_eq!(word_of(typed), Some(typed[0].as_bytes()), "{typed:?}");
     }
-    let kept_away: [&[&str]; 31] = [
+    let kept_away: [&[&str]; 23] = [
         &["merge", "-h"],
         &["commit", "--amend", "-h"],
-        // An amend Git was told may be empty refuses for another cause; with no `--amend`
-        // the words do not keep a stopped pick's hint away.
-        &["commit", "--amend", "--allow-empty"],
         &["checkout", "--detach", "main"],
         &["checkout", "-q", "HEAD~1"],
         &["checkout", "--quiet", "HEAD~1"],
@@ -111,14 +108,6 @@ fn the_words_admit_or_keep_away_each_family() {
         &["rebase", "-h"],
         &["checkout", "--help"],
         &["cherry-pick", "x", "-h", "--", "y"],
-        // Under `-n` or `--no-commit` Git's advice names only `git add` and `git rm`.
-        &["cherry-pick", "-n", "x"],
-        &["cherry-pick", "--no-commit", "x"],
-        &["revert", "-n", "x"],
-        &["revert", "--no-commit", "x"],
-        &["revert", "x", "--no-commit", "--", "y"],
-        &["revert", "-sn", "x"],
-        &["cherry-pick", "-xn", "x"],
         &["branch", "side"],
         &["branch", "-D", "side"],
         &["branch"],
@@ -136,6 +125,31 @@ fn the_words_admit_or_keep_away_each_family() {
     ];
     for typed in kept_away {
         assert_eq!(word_of(typed), None, "{typed:?}");
+    }
+    // `--allow-empty` keeps `EMPTY_AMEND` away and `-n`/`--no-commit` keeps `CHERRY_PICK`
+    // and `REVERT` away, while each still admits `RefusedUnmerged` on exit 128.
+    for (typed, excluded) in [
+        (&["commit", "--amend", "--allow-empty"][..], EMPTY_AMEND),
+        (&["cherry-pick", "-n", "x"], CHERRY_PICK),
+        (&["cherry-pick", "--no-commit", "x"], CHERRY_PICK),
+        (&["cherry-pick", "-xn", "x"], CHERRY_PICK),
+        (&["revert", "-n", "x"], REVERT),
+        (&["revert", "--no-commit", "x"], REVERT),
+        (&["revert", "x", "--no-commit", "--", "y"], REVERT),
+        (&["revert", "-sn", "x"], REVERT),
+    ] {
+        let families = admitted(&words(typed));
+        assert_eq!(families.len(), 1, "{typed:?}");
+        assert!(
+            !families.iter().any(|family| family.line == excluded),
+            "{typed:?}"
+        );
+        assert!(
+            families
+                .iter()
+                .any(|family| family.trigger == Trigger::RefusedUnmerged),
+            "{typed:?}"
+        );
     }
     // A word that keeps the detached hint away is read exactly: a bundle or an abbreviation
     // of it is not. A prefix of `--no-commit` is never read as it.
@@ -481,16 +495,32 @@ fn a_merge_is_asked_about_its_autostash_only_after_exit_0() {
             "{answer:?}"
         );
     }
-    // A merge that did not exit 0 is asked about a merge in progress instead, and never
-    // about an autostash.
+    // A merge that did not exit 0 is asked about a merge in progress instead, and on exit
+    // 128 with no merge standing also about unmerged entries.
     let merging = Question::Verifies("MERGE_HEAD");
-    for end in [End::Code(1), End::Code(128), End::Signal(9)] {
+    for end in [End::Code(1), End::Signal(9)] {
         assert_eq!(
             decision(merge, &end, &[(merging, Answer::No)]),
             (None, vec![merging]),
             "{end:?}"
         );
     }
+    assert_eq!(
+        decision(
+            merge,
+            &End::Code(128),
+            &[(merging, Answer::No), (Question::Unmerged, Answer::No)]
+        ),
+        (None, vec![merging, Question::Unmerged])
+    );
+    assert_eq!(
+        decision(
+            merge,
+            &End::Code(128),
+            &[(merging, Answer::No), (Question::Unmerged, Answer::Yes)]
+        ),
+        (Some(UNMERGED_CONFLICTS), vec![merging, Question::Unmerged])
+    );
     for typed in [&["merge", "--quit"][..], &["merge", "-q", "--quit"]] {
         assert_eq!(
             decision(typed, &End::Code(0), &[]),
@@ -525,15 +555,36 @@ fn a_merge_that_did_not_exit_0_and_left_one_in_progress_gets_its_line() {
                 (Some(MERGE), vec![merging, rebase]),
                 "{typed:?} {end:?}"
             );
-            // Refused before starting: no merge in progress, and nothing more is asked.
-            assert_eq!(
-                decision(typed, &end, &[(merging, Answer::No)]),
-                (None, vec![merging]),
-                "{typed:?} {end:?}"
-            );
+            // Refused before starting: no merge in progress; exit 128 then asks unmerged.
+            if end == End::Code(128) {
+                assert_eq!(
+                    decision(
+                        typed,
+                        &end,
+                        &[(merging, Answer::No), (Question::Unmerged, Answer::No)]
+                    ),
+                    (None, vec![merging, Question::Unmerged]),
+                    "{typed:?} {end:?}"
+                );
+            } else {
+                assert_eq!(
+                    decision(typed, &end, &[(merging, Answer::No)]),
+                    (None, vec![merging]),
+                    "{typed:?} {end:?}"
+                );
+            }
             // Beside a stopped rebase, the merge in progress is the rebase's.
-            let beside = [(merging, Answer::Yes), (rebase, Answer::Yes)];
-            assert_eq!(decision(typed, &end, &beside).0, None, "{typed:?} {end:?}");
+            if end == End::Code(128) {
+                let beside = [
+                    (merging, Answer::Yes),
+                    (rebase, Answer::Yes),
+                    (Question::Unmerged, Answer::No),
+                ];
+                assert_eq!(decision(typed, &end, &beside).0, None, "{typed:?} {end:?}");
+            } else {
+                let beside = [(merging, Answer::Yes), (rebase, Answer::Yes)];
+                assert_eq!(decision(typed, &end, &beside).0, None, "{typed:?} {end:?}");
+            }
             let failed = [(merging, Answer::Unanswered)];
             assert_eq!(decision(typed, &end, &failed).0, None, "{typed:?} {end:?}");
         }
@@ -571,13 +622,23 @@ fn a_commit_is_decided_by_its_amend_and_then_by_a_stopped_pick_and_the_stop_besi
             (Some(EMPTY_AMEND), vec![]),
             "{typed:?}"
         );
-        for end in [End::Code(0), End::Code(128), End::Signal(9)] {
+        for end in [End::Code(0), End::Signal(9)] {
             assert_eq!(
                 decision(typed, &end, &[]),
                 (None, vec![]),
                 "{typed:?} {end:?}"
             );
         }
+        assert_eq!(
+            decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::No)]),
+            (None, vec![Question::Unmerged]),
+            "{typed:?}"
+        );
+        assert_eq!(
+            decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::Yes)]),
+            (Some(UNMERGED_CONFLICTS), vec![Question::Unmerged]),
+            "{typed:?}"
+        );
     }
     for typed in [
         &["commit", "--amend", "--allow-empty"][..],
@@ -639,9 +700,17 @@ fn a_commit_is_decided_by_its_amend_and_then_by_a_stopped_pick_and_the_stop_besi
         }
     }
     let typed = &["commit", "-m", "x"][..];
-    for end in [End::Code(0), End::Code(128), End::Signal(1), End::Signal(9)] {
+    for end in [End::Code(0), End::Signal(1), End::Signal(9)] {
         assert_eq!(decision(typed, &end, &[]), (None, vec![]), "{end:?}");
     }
+    assert_eq!(
+        decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::Yes)]),
+        (Some(UNMERGED_CONFLICTS), vec![Question::Unmerged])
+    );
+    assert_eq!(
+        decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::No)]),
+        (None, vec![Question::Unmerged])
+    );
 }
 
 #[test]
@@ -675,7 +744,7 @@ fn a_detached_head_follows_a_run_that_exited_0_and_symbolic_ref_answering_1() {
 
 #[test]
 fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
-    let named: [(&[u8], &[&str]); 10] = [
+    let named: [(&[u8], &[&str]); 11] = [
         (
             MERGE,
             &[
@@ -683,6 +752,16 @@ fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
                 "'git dupe merge --continue'",
                 "'git dupe merge --abort'",
                 "plain 'git add'",
+            ],
+        ),
+        (
+            UNMERGED_CONFLICTS,
+            &[
+                "'git dupe add <path>'",
+                "'git dupe rm <path>'",
+                "'git --literal-pathspecs dupe git add -- <path>'",
+                "'git --literal-pathspecs dupe rm -- <path>'",
+                "plain 'git add' and 'git rm'",
             ],
         ),
         (

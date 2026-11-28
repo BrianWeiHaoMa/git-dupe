@@ -51,13 +51,16 @@
 //!   the remote the branch's own, whose upstream the first pushes to; after a `push` given
 //!   no repository, or a repository word and no refspec, that exited 128 on a detached
 //!   `HEAD`, naming `git dupe push <remote> HEAD:refs/heads/<branch>` with the remote Git
-//!   takes or the word typed; after a `push` given no refspec, its words read plainly
-//!   (`guards::transfer::read_plainly`), that exited 1 to a remote whose one push URL, or the
+//!   takes or the word typed; after a `push` given `<remote>/<branch>` alone that exited 128
+//!   where `<remote>` is a configured remote and `<remote>/<branch>` is neither a configured
+//!   remote nor an existing local path, naming `git dupe push <remote> <branch>`; after a
+//!   `push` whose words are read plainly (`guards::transfer::read_plainly`) and carry no
+//!   deletion or wildcard refspec, that exited 1 to a remote whose one push URL, or the
 //!   path typed in its place (`guards::transfer::push_url`), names the private repository of
 //!   another worktree of the project, the one path Git may open there that exists
 //!   (`guards::places`), which by default refuses a push to the branch it has checked out,
-//!   naming `git dupe push <remote> HEAD:refs/heads/<name>` and then `git dupe merge <name>`
-//!   in that worktree, named as G27's warnings name it; after any other
+//!   naming `git dupe push <remote> <source>:refs/heads/<name>` and then `git dupe merge
+//!   <name>` in that worktree, named as G27's warnings name it; after any other
 //!   `push` that exited 1, a rejected update or a hook's refusal alike, naming `git dupe
 //!   pull` and `git dupe fetch`, given with the
 //!   repository word typed, where one is, so that they name the destination that refused
@@ -70,15 +73,12 @@
 //!   that exited 1 on a detached `HEAD`, given no repository, or any repository word and no
 //!   refspec, naming `git dupe pull <remote> <branch>`; after one that exited 128 where
 //!   `--ff-only` is typed, or `pull.ff` is `only` and none of the six is, naming `git dupe
-//!   merge --no-ff` and `git dupe rebase` of `FETCH_HEAD`; after one whose rebase stands
-//!   stopped with nothing unmerged, at an `edit` or a `break`, which exit 0, or at a reword
-//!   whose editor failed or a todo list Git cannot read, which exit 1, the line of a stopped
-//!   rebase, Git's advice there naming plain `git commit --amend`, where at a conflict it
-//!   names only commands that fail in the project's repository; and after one that exited
-//!   0 whose autostash came back with conflicts, `advice`'s line for it. Ahead of them all,
-//!   after a `pull` that did not exit 0 while `MERGE_HEAD` names a commit and no rebase
-//!   stands stopped, `advice`'s line for a merge in progress, a merge-mode pull stopped at
-//!   its conflicts and one Git refused because a merge stands alike. Of the `pull` hints,
+//!   merge --no-ff` and `git dupe rebase` of `FETCH_HEAD`; and after one that exited 0 whose
+//!   autostash came back with conflicts, `advice`'s line for it. Ahead of them all for
+//!   `pull`, in strict order: (1) a stopped private rebase (`lstat`), drawing `advice::REBASE`
+//!   at any end (exit 0, 1, 128); (2) on failure, `MERGE_HEAD`, drawing `advice::MERGE`; (3)
+//!   on exit 128, unmerged private index entries, drawing `advice::UNMERGED_CONFLICTS`. Of
+//!   the remaining `pull` hints,
 //!   the first that holds in that order follows, and the exits keep them apart: Git's
 //!   advice for no branch to merge comes with exit 1, and a pull given a URL or a path has
 //!   the remote's `HEAD` to merge, Git's advice where it cannot being the divergent-branches
@@ -110,13 +110,15 @@ use super::outcome::{self, Outcome};
 use super::places::{self, Refusing};
 use crate::guards::places::{Place, Places, Worktree};
 use crate::guards::quoted::shell_word;
-use crate::guards::transfer::{self, Current, DefaultRemote, Record, Repository, Transfer};
+use crate::guards::transfer::{
+    self, Current, DefaultRemote, HandBackSource, Record, Repository, Transfer,
+};
 use crate::runner::locate::Facts;
 use crate::runner::records;
 use crate::runner::{Against, End, Run};
 use hints::{
     DETACHED_PULL, FAST_FORWARD_ONLY, NO_REMOTE_CHOSEN, NOT_TRACKING, UNRECONCILED, detached,
-    handed_back, no_upstream, other_name, rejected, unborn,
+    handed_back, looks_like_ref, no_upstream, other_name, rejected, unborn,
 };
 
 mod hints;
@@ -185,20 +187,28 @@ pub enum Diverging {
     FastForwardOnly,
 }
 
-/// Where a `push` given no refspec sends: the private repository of another worktree of
-/// the project, which by default refuses a push to the branch it has checked out, as the
-/// worktree a linked one was attached from is (`Holds/G18`). The remote is the one Git
-/// takes, or the word typed.
+/// Where a `push` sends: the private repository of another worktree of the project, which by
+/// default refuses a push to the branch it has checked out, as the worktree a linked one was
+/// attached from is (`Holds/G18`). The remote is the one Git takes, or the word typed, and
+/// `source` is what the offered hand-back push sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandBack {
     pub remote: Vec<u8>,
     pub worktree: Worktree,
+    pub source: HandBackSource,
 }
 
-/// What Git refuses a `push` given no refspec for, exit 128, naming a plain command
-/// (S13), with the remote the hint names.
+/// What Git refuses a `push` for, exit 128, naming a plain command (S13), with the remote
+/// the hint names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
+    /// `<remote>/<refspec>` given alone where `<remote>` is configured and `<remote>/<refspec>`
+    /// is neither a configured remote nor an existing local path (Git 2.56.0's advice).
+    LooksLikeRef {
+        remote: Vec<u8>,
+        refspec: Vec<u8>,
+        dry_run: bool,
+    },
     /// A branch with no upstream: the remote Git takes, given no repository, or the
     /// branch's remote typed.
     NoUpstream { remote: Vec<u8> },
@@ -288,7 +298,7 @@ pub fn guard(
             Then::NoRemoteChosen
         }
         (Some(Transfer::Push), Some(given)) => Then::Push {
-            refused: refused(&records, given, current),
+            refused: refused(&records, given, current, &after, &places),
             given: given.word().map(<[u8]>::to_vec),
             back: back(&records, given, current, &after, &places, against),
         },
@@ -300,12 +310,32 @@ pub fn guard(
     })
 }
 
-/// What Git would refuse `push` for, given `given` with `HEAD` at `current`, where its
-/// advice names a plain command and the configuration's `records` choose a remote: none
-/// given a refspec, nor on a branch given a repository word other than the branch's
-/// remote, to which Git pushes the branch under its own name (S13). Where several would
-/// follow, the first holds: a branch has no upstream, or one of another name.
-fn refused(records: &[Record<'_>], given: Repository<'_>, current: Current<'_>) -> Option<Refused> {
+/// What Git would refuse `push` for, given `given` with `HEAD` at `current` and the words
+/// `after` its command word, where its advice names a plain command and the configuration's
+/// `records` choose a remote: first a `<remote>/<refspec>` typo given alone (only when
+/// `after` is read plainly so an unread option bundle cannot shift a refspec into
+/// `Repository::Alone`); otherwise none given a refspec, nor on a branch given a repository
+/// word other than the branch's remote, to which Git pushes the branch under its own name
+/// (S13). Where several would follow, the first holds: `<remote>/<refspec>`, detached
+/// `HEAD`, no upstream, or upstream of another name.
+fn refused(
+    records: &[Record<'_>],
+    given: Repository<'_>,
+    current: Current<'_>,
+    after: &[&[u8]],
+    places: &Places,
+) -> Option<Refused> {
+    if let Repository::Alone(word) = given
+        && transfer::read_plainly(Transfer::Push, after)
+        && let Some((remote, refspec)) = transfer::push_looks_like_ref(records, word)
+        && !places.exists_as_local_or_is_url(word)
+    {
+        return Some(Refused::LooksLikeRef {
+            remote: remote.to_vec(),
+            refspec: refspec.to_vec(),
+            dry_run: transfer::pushes_dry_run(after),
+        });
+    }
     let word = match given {
         Repository::WithRefspec(_) => return None,
         Repository::Default | Repository::Alone(_) => given.word(),
@@ -339,13 +369,13 @@ fn refused(records: &[Record<'_>], given: Repository<'_>, current: Current<'_>) 
 }
 
 /// Where `push`, given `given` with `HEAD` at `current` and the words `after` its command
-/// word, hands the branch back, where the configuration's `records` and the project's
-/// `places` say: given no refspec, the remote Git takes on a branch, or the word typed,
-/// whose one push URL (`transfer::push_url`) names the private repository of another
-/// worktree of the project. Nothing given a refspec, whose source the hint's `HEAD` would
-/// not be; nothing on a detached `HEAD` given no repository, which Git refuses, exit 128,
-/// before it pushes; and nothing where a word may move the repository Git takes from the
-/// one read here (`transfer::read_plainly`), which the hint would name wrongly.
+/// word, hands work back, where the configuration's `records` and the project's `places`
+/// say: the remote Git takes, or the word typed, whose one push URL (`transfer::push_url`)
+/// names the private repository of another worktree of the project, with the source
+/// `transfer::hand_back_source` derives from the refspecs and options. Nothing on a
+/// detached `HEAD` given no repository without a multi-ref option, which Git refuses, exit
+/// 128, before it pushes; and nothing where a deletion, wildcard, or unread option leaves
+/// the push unsuited for hand-back.
 fn back(
     records: &[Record<'_>],
     given: Repository<'_>,
@@ -357,18 +387,24 @@ fn back(
     if !transfer::read_plainly(Transfer::Push, after) {
         return None;
     }
-    let remote = match (given, current) {
-        (Repository::Alone(word), _) => word,
+    let (remote, detached_default) = match (given, current) {
+        (Repository::Alone(word) | Repository::WithRefspec(word), _) => (word, false),
         (Repository::Default, Current::Branch(branch)) => {
-            transfer::push_remote(records, Some(branch))
+            (transfer::push_remote(records, Some(branch)), false)
         }
+        (Repository::Default, Current::Detached) => (transfer::push_remote(records, None), true),
         _ => return None,
     };
+    let source = transfer::hand_back_source(records, remote, after)?;
+    if detached_default && !matches!(source, HandBackSource::Placeholder) {
+        return None;
+    }
     let url = transfer::push_url(records, remote)?;
     let worktree = places.private_repository_named_by(url, against.private_repository()?)?;
     Some(HandBack {
         remote: remote.to_vec(),
         worktree: worktree.clone(),
+        source,
     })
 }
 
@@ -465,15 +501,31 @@ fn hint(then: &Then, ended: &Outcome, mut ask: impl FnMut(Question) -> Answer) -
         return None;
     };
     let failed = *end != End::Code(0);
-    // A merge in progress decides before the rest (`Holds/G18`): a merge-mode pull stopped
-    // at its conflicts, and a pull Git refused because one stands, whatever the words and
-    // the end admit besides; beside a stopped rebase, the rebase's line follows instead. A
-    // question that answers nothing gives no hint.
-    if matches!(then, Then::Pull { .. }) && failed {
-        match merging(&mut ask) {
+    // For `pull`, strict state precedence decides ahead of divergence and fast-forward-only
+    // fallbacks (`Holds/G18`): (1) a stopped private rebase (`lstat`), (2) on failure,
+    // `MERGE_HEAD`, (3) on exit 128, unmerged private index entries; on exit 0 with no rebase
+    // stopped, unmerged entries mean an autostash conflict. Any unanswered question ends
+    // with no hint.
+    if matches!(then, Then::Pull { .. }) {
+        match ask(Question::RebaseStopped) {
+            Answer::Yes => return Some(advice::REBASE.to_vec()),
+            Answer::Unanswered => return None,
+            Answer::No => {}
+        }
+        if !failed {
+            return (ask(Question::Unmerged) == Answer::Yes).then(|| advice::AUTOSTASH.to_vec());
+        }
+        match ask(Question::Merging) {
             Answer::Yes => return Some(advice::MERGE.to_vec()),
             Answer::Unanswered => return None,
             Answer::No => {}
+        }
+        if *end == End::Code(128) {
+            match ask(Question::Unmerged) {
+                Answer::Yes => return Some(advice::UNMERGED_CONFLICTS.to_vec()),
+                Answer::Unanswered => return None,
+                Answer::No => {}
+            }
         }
     }
     match then {
@@ -484,7 +536,7 @@ fn hint(then: &Then, ended: &Outcome, mut ask: impl FnMut(Question) -> Answer) -
         } if *end == End::Code(128) => refusal(refused, || ask(Question::HeadVerifies)),
         Then::Push {
             back: Some(back), ..
-        } if *end == End::Code(1) => Some(handed_back(&back.remote, &back.worktree)),
+        } if *end == End::Code(1) => Some(handed_back(&back.remote, &back.worktree, &back.source)),
         Then::Push { given, .. } if *end == End::Code(1) => Some(rejected(given.as_deref())),
         // In the table's order, the first that holds (`Holds/G18`): Git's advice for no
         // branch to merge comes with exit 1, and for divergent branches with 128.
@@ -504,35 +556,8 @@ fn hint(then: &Then, ended: &Outcome, mut ask: impl FnMut(Question) -> Answer) -
             diverging: Some(Diverging::FastForwardOnly),
             ..
         } if *end == End::Code(128) => Some(FAST_FORWARD_ONLY.to_vec()),
-        Then::Pull { .. } if matches!(*end, End::Code(0 | 1)) => {
-            after_the_pull(*end == End::Code(0), ask)
-        }
         _ => None,
     }
-}
-
-/// Whether a merge is in progress after a `pull`, no rebase standing stopped: the rebase,
-/// read by `lstat`, first, so that a pull stopped at a rebase's conflict runs nothing more
-/// and goes on to the rebase's line.
-fn merging(ask: &mut impl FnMut(Question) -> Answer) -> Answer {
-    match ask(Question::RebaseStopped) {
-        Answer::Yes => Answer::No,
-        Answer::No => ask(Question::Merging),
-        Answer::Unanswered => Answer::Unanswered,
-    }
-}
-
-/// The hint after a `pull` that exited 0, or 1 where `exited_0` is false, and owed no other.
-/// A rebase stopped draws its line whatever the index holds: at a conflict too, because Git's
-/// advice names plain `git rebase --continue`, `--skip`, and `--abort`, which act in the
-/// project's repository where a rebase stands paused there (`Holds/G18`), so the index is
-/// not asked. With no rebase stopped, a `pull` that exited 0 and left an unmerged entry has
-/// an autostash that came back with conflicts (S12).
-fn after_the_pull(exited_0: bool, mut ask: impl FnMut(Question) -> Answer) -> Option<Vec<u8>> {
-    if ask(Question::RebaseStopped) == Answer::Yes {
-        return Some(advice::REBASE.to_vec());
-    }
-    (exited_0 && ask(Question::Unmerged) == Answer::Yes).then(|| advice::AUTOSTASH.to_vec())
 }
 
 /// The hint after a `push` that Git refused, exit 128, for `refused`. A branch with no
@@ -540,6 +565,11 @@ fn after_the_pull(exited_0: bool, mut ask: impl FnMut(Question) -> Answer) -> Op
 /// unborn, and the push the hint names would have no source to push (S13).
 fn refusal(refused: &Refused, head_verifies: impl FnOnce() -> Answer) -> Option<Vec<u8>> {
     match refused {
+        Refused::LooksLikeRef {
+            remote,
+            refspec,
+            dry_run,
+        } => Some(looks_like_ref(remote, refspec, *dry_run)),
         Refused::NoUpstream { remote } => match head_verifies() {
             Answer::Yes => Some(no_upstream(remote)),
             Answer::No => Some(unborn(remote)),

@@ -11,6 +11,7 @@
 
 use crate::guards::places::Worktree;
 use crate::guards::quoted::shell_word;
+use crate::guards::transfer::HandBackSource;
 
 /// The hint after a failed `push` whose configuration chooses no remote: true whichever
 /// remote Git took, the only one of another name included, so it never says that none
@@ -166,16 +167,17 @@ pub fn rejected(given: Option<&[u8]>) -> Vec<u8> {
     .concat()
 }
 
-/// The hint after a `push` given no refspec that exited 1, sent to `remote`, whose one push
-/// URL names the private repository of `worktree`: such a repository refuses, by default, a
-/// push to the branch it has checked out, the one a worktree attached from it tracks, so the
-/// line names pushing to a branch of another name there, written in full so that no tag of
+/// The hint after a `push` that exited 1, sent to `remote`, whose one push URL names the
+/// private repository of `worktree`: such a repository refuses, by default, a push to the
+/// branch it has checked out, the one a worktree attached from it tracks, so the line names
+/// pushing `source` to a branch of another name there, written in full so that no tag of
 /// that name makes it ambiguous, and the merge run in that worktree. Conditioned on that
 /// cause, which exit 1 alone does not prove, a hook's refusal or a branch that moved on
 /// exiting 1 too; and on a name no branch or tag there has, which the push creates and the
 /// merge reads as that branch, where a tag of the name would be merged instead.
-pub fn handed_back(remote: &[u8], worktree: &Worktree) -> Vec<u8> {
+pub fn handed_back(remote: &[u8], worktree: &Worktree, source: &HandBackSource) -> Vec<u8> {
     let remote = offered_remote(remote);
+    let source = offered_source(source);
     let worktree = worktree.named();
     [
         &b"where a private push to "[..],
@@ -186,12 +188,69 @@ pub fn handed_back(remote: &[u8], worktree: &Worktree) -> Vec<u8> {
         &worktree,
         b" has the branch checked out, 'git dupe push ",
         &remote,
-        b" HEAD:refs/heads/<name>' pushes it to a branch of a name no branch or tag there \
+        b" ",
+        &source,
+        b":refs/heads/<name>' pushes it to a branch of a name no branch or tag there \
             has, and 'git dupe merge <name>', run in ",
         &worktree,
         b", takes it; plain 'git push' and 'git merge' act on the project's repository",
     ]
     .concat()
+}
+
+/// The hint after a `push` given `<remote>/<refspec>` alone that exited 128, where
+/// `<remote>` is a configured private remote and `<remote>/<refspec>` is neither a
+/// configured remote nor an existing local path: Git 2.56.0's advice names plain
+/// `git push <remote> <refspec>`, which acts on the project's repository (`Holds/G18`,
+/// G25). Preserves `--dry-run` when the failed invocation was a dry run.
+pub fn looks_like_ref(remote: &[u8], refspec: &[u8], dry_run: bool) -> Vec<u8> {
+    let remote = offered_remote(remote);
+    let refspec = offered_refspec(refspec);
+    let flag: &[u8] = if dry_run { b"--dry-run " } else { b"" };
+    [
+        &b"where a private push meant the remote "[..],
+        &remote,
+        b" and the refspec ",
+        &refspec,
+        b", 'git dupe push ",
+        flag,
+        &remote,
+        b" ",
+        &refspec,
+        b"' pushes to that remote; plain 'git push' acts on the project's repository",
+    ]
+    .concat()
+}
+
+/// The refspec source in a hand-back hint as a shell reads it back, or `<branch>` where none
+/// can be named safely.
+fn offered_source(source: &HandBackSource) -> Vec<u8> {
+    match source {
+        HandBackSource::Head => b"HEAD".to_vec(),
+        HandBackSource::Placeholder => b"<branch>".to_vec(),
+        HandBackSource::Named(name) => {
+            let named = name.first().is_some_and(|&first| first != b'-')
+                && !name.iter().any(u8::is_ascii_control)
+                && !name.contains(&b':');
+            if named {
+                shell_word(name)
+            } else {
+                b"<branch>".to_vec()
+            }
+        }
+    }
+}
+
+/// A refspec in an offered command as a shell reads it back, or `<refspec>` where none can
+/// be named safely.
+fn offered_refspec(name: &[u8]) -> Vec<u8> {
+    let named =
+        name.first().is_some_and(|&first| first != b'-') && !name.iter().any(u8::is_ascii_control);
+    if named {
+        shell_word(name)
+    } else {
+        b"<refspec>".to_vec()
+    }
 }
 
 /// The remote's name or URL `name` as a shell reads it back as one word, or the
@@ -328,6 +387,15 @@ mod tests {
         let other_name = other_name(b"origin", b"refs/heads/main");
         let detached = detached(b"origin");
         let rejected_by = rejected(Some(b"origin"));
+        let ref_typo = looks_like_ref(b"origin", b"main", false);
+        let ref_typo_dry = looks_like_ref(b"origin", b"main:publish", true);
+        let hand_back_named = handed_back(
+            b"origin",
+            &Worktree::Main,
+            &HandBackSource::Named(b"topic".to_vec()),
+        );
+        let hand_back_placeholder =
+            handed_back(b"origin", &Worktree::Main, &HandBackSource::Placeholder);
         for (hint, parts) in [
             (
                 &upstream[..],
@@ -401,6 +469,38 @@ mod tests {
                     "'git dupe merge --no-ff FETCH_HEAD' merges",
                     "'git dupe rebase FETCH_HEAD' replays",
                     "plain 'git merge' and 'git rebase'",
+                ],
+            ),
+            (
+                &ref_typo,
+                &[
+                    "and the refspec main",
+                    "'git dupe push origin main'",
+                    "plain 'git push'",
+                ],
+            ),
+            (
+                &ref_typo_dry,
+                &[
+                    "and the refspec main:publish",
+                    "'git dupe push --dry-run origin main:publish'",
+                    "plain 'git push'",
+                ],
+            ),
+            (
+                &hand_back_named,
+                &[
+                    "'git dupe push origin topic:refs/heads/<name>'",
+                    "'git dupe merge <name>'",
+                    "plain 'git push' and 'git merge'",
+                ],
+            ),
+            (
+                &hand_back_placeholder,
+                &[
+                    "'git dupe push origin <branch>:refs/heads/<name>'",
+                    "'git dupe merge <name>'",
+                    "plain 'git push' and 'git merge'",
                 ],
             ),
         ] {

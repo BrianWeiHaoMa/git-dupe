@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::manpage::{self, Block, Kind};
 use crate::harness::{
-    End, Output, Scenario, as_git_spells, dupe_clone, holds, names, under_each_release, write,
+    End, Output, Scenario, Worktree, as_git_spells, committing, common_private_url, dupe_clone,
+    dupe_succeeds, holds, linked_on_branch, names, under_each_release, without_maintenance, write,
 };
 
 /// The words the hint after a failed fetch holds, and no other line of `clone`'s.
@@ -318,5 +319,125 @@ fn the_setup_recipe_starts_over_only_after_its_own_clone_failed() {
             assert_eq!(again.end, End::Code(1), "{again:?}");
             assert!(attached(dir), "{again:?}");
         }
+    });
+}
+
+#[test]
+fn cloning_an_empty_worktree_private_repository_guides_hand_back_while_bare_keeps_push_u() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        // Empty main worktree private repository: `init`, no commits yet.
+        let root = s.dir().join("project");
+        s.attached_project(&root);
+        let main = Worktree::read(s, &root);
+        let linked_path = s.dir().join("project-agent");
+        let wt = linked_on_branch(s, &main.root, &linked_path, "agent");
+
+        let url = common_private_url(s, &wt.root);
+        let cloned = dupe_clone(s, &wt.root, &[OsStr::new(&url)]);
+        assert_eq!(cloned.end, End::Code(0), "{cloned:?}");
+        let hint = cloned.only_line("hint");
+        names(hint, b"the main worktree");
+        names(hint, b"no branch yet");
+        names(hint, b"'git dupe push origin HEAD:refs/heads/<name>'");
+        names(
+            hint,
+            b"neither checked out nor already a branch or tag there",
+        );
+        names(
+            hint,
+            b"'git dupe merge <name>' (with --allow-unrelated-histories if the main worktree also committed), run in the main worktree",
+        );
+        assert!(
+            !holds(hint, b"push -u origin HEAD"),
+            "empty worktree clone must not offer push -u origin HEAD: {cloned:?}"
+        );
+
+        // First, when main has not committed yet, pushing to a branch name neither checked
+        // out nor existing there and running `git dupe merge <name>` integrates directly.
+        committing(s, &wt.root);
+        dupe_succeeds(s, &wt.root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        write(&wt.root, "notes/agent.md", b"agent\n");
+        dupe_succeeds(s, &wt.root, &["add", "notes/"]);
+        dupe_succeeds(s, &wt.root, &["commit", "-q", "-m", "agent"]);
+        dupe_succeeds(
+            s,
+            &wt.root,
+            &["push", "origin", "HEAD:refs/heads/agent-initial"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "agent-initial"]);
+        assert_eq!(
+            fs::read(main.root.join("notes/agent.md")).unwrap(),
+            b"agent\n"
+        );
+
+        // Second, when both worktrees commit independently on `main`, `push -u origin HEAD`
+        // is refused while pushing to a fresh branch name and merging with
+        // `--allow-unrelated-histories` integrates the work.
+        let root2 = s.dir().join("project-both");
+        s.attached_project(&root2);
+        let main2 = Worktree::read(s, &root2);
+        let linked2 = s.dir().join("project-both-agent");
+        let wt2 = linked_on_branch(s, &main2.root, &linked2, "agent");
+        let url2 = common_private_url(s, &wt2.root);
+        let cloned2 = dupe_clone(s, &wt2.root, &[OsStr::new(&url2)]);
+        assert_eq!(cloned2.end, End::Code(0), "{cloned2:?}");
+        committing(s, &main2.root);
+        write(&main2.root, "notes/main.md", b"main\n");
+        dupe_succeeds(s, &main2.root, &["add", "notes/"]);
+        dupe_succeeds(s, &main2.root, &["commit", "-q", "-m", "main"]);
+
+        committing(s, &wt2.root);
+        dupe_succeeds(s, &wt2.root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        write(&wt2.root, "notes/agent.md", b"agent\n");
+        dupe_succeeds(s, &wt2.root, &["add", "notes/"]);
+        dupe_succeeds(s, &wt2.root, &["commit", "-q", "-m", "agent"]);
+        let refused = s
+            .git(["dupe", "push", "-u", "origin", "HEAD"])
+            .from(&wt2.root)
+            .run();
+        assert_eq!(refused.end, End::Code(1), "{refused:?}");
+
+        dupe_succeeds(
+            s,
+            &wt2.root,
+            &["push", "origin", "HEAD:refs/heads/agent-work"],
+        );
+        dupe_succeeds(
+            s,
+            &main2.root,
+            &[
+                "merge",
+                "--no-edit",
+                "--allow-unrelated-histories",
+                "agent-work",
+            ],
+        );
+        assert_eq!(
+            fs::read(main2.root.join("notes/agent.md")).unwrap(),
+            b"agent\n"
+        );
+
+        // Bare empty remote still offers `git dupe push -u origin HEAD` and that succeeds.
+        let empty = s.dir().join("empty-bare.git");
+        s.git([
+            OsStr::new("init"),
+            OsStr::new("-q"),
+            OsStr::new("--bare"),
+            empty.as_os_str(),
+        ])
+        .succeeds();
+        let other = s.dir().join("project-bare");
+        s.public_clone(&main.root, &other);
+        let bare_cloned = dupe_clone(s, &other, &[empty.as_os_str()]);
+        assert_eq!(bare_cloned.end, End::Code(0), "{bare_cloned:?}");
+        let bare_hint = bare_cloned.only_line("hint");
+        names(bare_hint, b"'git dupe push -u origin HEAD'");
+        assert!(!holds(bare_hint, b"merge <name>"), "{bare_cloned:?}");
+        committing(s, &other);
+        write(&other, "notes/bare.md", b"bare\n");
+        dupe_succeeds(s, &other, &["add", "notes/"]);
+        dupe_succeeds(s, &other, &["commit", "-q", "-m", "bare"]);
+        dupe_succeeds(s, &other, &["push", "-u", "origin", "HEAD"]);
     });
 }

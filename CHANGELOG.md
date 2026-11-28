@@ -8,6 +8,34 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+### Changed
+
+- The worktree hand-back hint after a `git dupe push` that exits 1 into another
+  worktree's private repository now covers pushes with refspecs (`origin main`, `origin
+  HEAD`, `-u origin HEAD`, `origin HEAD:main`, `origin topic:main`) and multi-ref or
+  matching pushes (`--all`, `--branches`, `--mirror`, `:`, `push.default=matching`, or
+  `remote.<name>.push`), carrying the single refspec's source or `<branch>` instead of
+  hardcoding `HEAD`, while withholding hand-back on deletions and wildcards.
+  `git dupe clone` of an empty worktree private repository now guides pushing to a new
+  branch and merging in that worktree (noting `--allow-unrelated-histories` if both
+  worktrees committed) instead of `git dupe push -u origin HEAD`.
+- After a `git dupe push <remote>/<refspec>` that exits 128 where `<remote>` is a
+  configured private remote, `<remote>/<refspec>` is neither a configured remote nor an
+  existing local path, and push options are read plainly, git-dupe appends a hint naming
+  `git dupe push <remote> <refspec>` (preserving `--dry-run` when typed).
+- Private `commit`, `cherry-pick`, `revert`, `merge`, and `pull` commands exiting 128
+  while unmerged entries stand in the private index (and no stopped rebase or
+  in-progress merge, cherry-pick, or revert hint decides first) now end with a hint
+  naming `git dupe add <path>` and `git dupe rm <path>` (plus the
+  `git --literal-pathspecs` forms for names starting with `-` or `:` or holding pathspec
+  metacharacters). A failed `git dupe pull` while a private rebase is stopped now prints
+  the stopped-rebase hint ahead of divergence, fast-forward-only, and unmerged-index
+  hints.
+- After `git dupe mv` of a `.gitdupe`-listed directory, git-dupe now checks both the old
+  and the new paths for publicly tracked files: when public Git tracks a path under the
+  old directory, the hint explains that hiding the new path could hide a publicly tracked
+  file and offers moving the directory back instead of `git dupe hide -- <new>`.
+
 ## [0.5.0] - 2026-11-22
 
 ### Changed

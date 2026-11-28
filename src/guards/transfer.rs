@@ -429,6 +429,35 @@ pub fn push_remote<'a>(records: &[Record<'a>], branch: Option<&[u8]>) -> &'a [u8
     first_set(Transfer::Push, records, branch).map_or(b"origin", |found| found.value)
 }
 
+/// Whether `key` is a `remotes.<name>` group key matching `name` (case-insensitive in both
+/// `remotes.` and `<name>`, as Git compares remote groups).
+fn is_remote_group(key: &[u8], name: &[u8]) -> bool {
+    key.split_at_checked(b"remotes.".len())
+        .is_some_and(|(section, group)| {
+            section.eq_ignore_ascii_case(b"remotes.") && group.eq_ignore_ascii_case(name)
+        })
+}
+
+/// Whether `key` is any `remote.<name>.<variable>` key defining `name` (exact subsection).
+fn is_named_remote(key: &[u8], name: &[u8]) -> bool {
+    Key::of(key)
+        .is_some_and(|key| key.section.eq_ignore_ascii_case(b"remote") && key.name == Some(name))
+}
+
+/// Whether `word` is a multi-ref push switch (`--all`, `--branches`, or `--mirror`).
+fn is_multi_ref_flag(word: &[u8]) -> bool {
+    matches!(word, b"--all" | b"--branches" | b"--mirror")
+}
+
+/// Whether `records` leave `push.default` set to `matching` (last record, exact value).
+fn push_default_is_matching(records: &[Record<'_>]) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|&&(key, _)| is(key, b"push", None, b"default"))
+        .is_some_and(|&(_, value)| value == Some(b"matching"))
+}
+
 /// The one URL `push` sends to for `remote`, the remote Git takes or the word typed, as the
 /// configuration's `records` give it: the remote's one `pushurl` where it has any, else its
 /// one `url` (`remote.c`'s `push_url_of_remote`, at 2.43.0 and 2.56.0); and the word itself
@@ -441,12 +470,7 @@ pub fn push_remote<'a>(records: &[Record<'a>], branch: Option<&[u8]>) -> &'a [u8
 /// `mirror` set, under which Git refuses a push given a refspec.
 pub fn push_url<'a>(records: &[Record<'a>], remote: &'a [u8]) -> Option<&'a [u8]> {
     let grouped_or_mirrored = records.iter().any(|&(key, _)| {
-        let group = key
-            .split_at_checked(b"remotes.".len())
-            .is_some_and(|(section, name)| {
-                section.eq_ignore_ascii_case(b"remotes.") && name.eq_ignore_ascii_case(remote)
-            });
-        group || is(key, b"remote", Some(remote), b"mirror")
+        is_remote_group(key, remote) || is(key, b"remote", Some(remote), b"mirror")
     });
     if grouped_or_mirrored {
         return None;
@@ -466,11 +490,7 @@ pub fn push_url<'a>(records: &[Record<'a>], remote: &'a [u8]) -> Option<&'a [u8]
     {
         return None;
     }
-    let named = records.iter().any(|&(key, _)| {
-        Key::of(key).is_some_and(|key| {
-            key.section.eq_ignore_ascii_case(b"remote") && key.name == Some(remote)
-        })
-    });
+    let named = records.iter().any(|&(key, _)| is_named_remote(key, remote));
     let url = match (pushurls.as_slice(), urls.as_slice()) {
         ([one], _) | ([], [one]) => (*one)?,
         ([], []) if !named && !remote.is_empty() => remote,
@@ -499,6 +519,171 @@ pub fn read_plainly(transfer: Transfer, words: &[&[u8]]) -> bool {
         .take_while(|&&word| word != b"--")
         .filter(|word| word.starts_with(b"-"))
         .all(|word| known.contains(word))
+}
+
+/// Which source a hand-back push command names when a push to another worktree's private
+/// repository is refused (`Holds/G18`): `Head` for a plain push with no refspec or a single
+/// `HEAD` refspec, `Named` for the non-empty source of a single non-wildcard refspec, or
+/// `Placeholder` (`<branch>`) where multi-ref options (`--all`, `--branches`, `--mirror`),
+/// multiple refspecs, or `remote.<name>.push` may have sent a branch other than `HEAD`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandBackSource {
+    Head,
+    Named(Vec<u8>),
+    Placeholder,
+}
+
+/// Whether `words` (those after `push`) contain `-n` or `--dry-run` before the first `--`.
+pub fn pushes_dry_run(words: &[&[u8]]) -> bool {
+    words
+        .iter()
+        .take_while(|&&word| word != b"--")
+        .any(|&word| matches!(word, b"-n" | b"--dry-run"))
+}
+
+/// How one push refspec classifies for hand-back: `Single(source)` for a single non-wildcard
+/// update whose source holds no colon, `Multi` for a matching refspec (`:` or `+:`) or a
+/// colon-bearing revision expression (`:/msg:dst`), or `None` for a deletion, negative, or
+/// wildcard refspec.
+enum RefspecKind<'a> {
+    Single(&'a [u8]),
+    Multi,
+}
+
+fn classify_push_refspec(spec: &[u8]) -> Option<RefspecKind<'_>> {
+    let raw = spec.strip_prefix(b"+").unwrap_or(spec);
+    if raw == b":" {
+        return Some(RefspecKind::Multi);
+    }
+    if raw.starts_with(b"^") || raw.contains(&b'*') {
+        return None;
+    }
+    if let Some(after_slash) = raw.strip_prefix(b":/") {
+        let colon = after_slash.iter().position(|&byte| byte == b':')?;
+        let dst = &after_slash[colon + 1..];
+        return (!dst.is_empty()).then_some(RefspecKind::Multi);
+    }
+    let (source, dst) = match raw.iter().position(|&byte| byte == b':') {
+        Some(at) => (&raw[..at], Some(&raw[at + 1..])),
+        None => (raw, None),
+    };
+    if source.is_empty() || dst == Some(b"") {
+        return None;
+    }
+    Some(RefspecKind::Single(source))
+}
+
+/// The source a hand-back hint names for a `push` with `words` (those after `push`) to
+/// `remote`, given the configuration's `records`. `None` when `words` are not read plainly,
+/// when `-d`/`--delete` or a deletion (`:dst`), negative (`^…`), or wildcard (`*`) refspec
+/// is present, when configured `remote.<remote>.push` holds only deletions/wildcards, or
+/// when `--tags` alone sends no branch.
+pub fn hand_back_source(
+    records: &[Record<'_>],
+    remote: &[u8],
+    words: &[&[u8]],
+) -> Option<HandBackSource> {
+    if !read_plainly(Transfer::Push, words) {
+        return None;
+    }
+    let (before_dd, after_dd) = match words.iter().position(|&word| word == b"--") {
+        Some(at) => (&words[..at], &words[at + 1..]),
+        None => (words, &[][..]),
+    };
+    let mut delete = false;
+    let mut multi_ref = false;
+    let mut tags = false;
+    let mut positionals: Vec<&[u8]> = Vec::new();
+    for &word in before_dd {
+        if matches!(word, b"-d" | b"--delete") {
+            delete = true;
+        } else if is_multi_ref_flag(word) {
+            multi_ref = true;
+        } else if word == b"--tags" {
+            tags = true;
+        } else if !word.starts_with(b"-") {
+            positionals.push(word);
+        }
+    }
+    if delete {
+        return None;
+    }
+    positionals.extend_from_slice(after_dd);
+    let refspecs = positionals.get(1..).unwrap_or_default();
+    if !refspecs.is_empty() {
+        let mut single = None;
+        for &spec in refspecs {
+            match classify_push_refspec(spec)? {
+                RefspecKind::Multi => multi_ref = true,
+                RefspecKind::Single(source) => {
+                    if single.is_none() {
+                        single = Some(source);
+                    }
+                }
+            }
+        }
+        return if refspecs.len() == 1 && !multi_ref {
+            let source = single?;
+            if source == b"HEAD" {
+                Some(HandBackSource::Head)
+            } else {
+                Some(HandBackSource::Named(source.to_vec()))
+            }
+        } else {
+            Some(HandBackSource::Placeholder)
+        };
+    }
+    if multi_ref {
+        return Some(HandBackSource::Placeholder);
+    }
+    if tags {
+        return None;
+    }
+    let configured_specs: Vec<&[u8]> = records
+        .iter()
+        .filter_map(|&(key, value)| {
+            is(key, b"remote", Some(remote), b"push")
+                .then_some(value)
+                .flatten()
+                .filter(|v| !v.is_empty())
+        })
+        .collect();
+    if !configured_specs.is_empty() {
+        let any_update = configured_specs
+            .iter()
+            .any(|spec| classify_push_refspec(spec).is_some());
+        return any_update.then_some(HandBackSource::Placeholder);
+    }
+    if push_default_is_matching(records) {
+        Some(HandBackSource::Placeholder)
+    } else {
+        Some(HandBackSource::Head)
+    }
+}
+
+/// Whether `word`, given alone to `push`, looks like `<remote>/<refspec>` where `<remote>`
+/// is a configured remote with a URL or push URL, `<refspec>` is non-empty, and `word` is
+/// not itself a configured remote or remote group (`Holds/G18`, S13).
+pub fn push_looks_like_ref<'a>(
+    records: &[Record<'_>],
+    word: &'a [u8],
+) -> Option<(&'a [u8], &'a [u8])> {
+    let slash = word.iter().position(|&byte| byte == b'/')?;
+    let (remote, refspec) = (&word[..slash], &word[slash + 1..]);
+    if remote.is_empty() || refspec.is_empty() {
+        return None;
+    }
+    let word_is_configured = records
+        .iter()
+        .any(|&(key, _)| is_remote_group(key, word) || is_named_remote(key, word));
+    if word_is_configured {
+        return None;
+    }
+    let remote_has_url = records.iter().any(|&(key, value)| {
+        (is(key, b"remote", Some(remote), b"url") || is(key, b"remote", Some(remote), b"pushurl"))
+            && value.is_some_and(|v| !v.is_empty())
+    });
+    remote_has_url.then_some((remote, refspec))
 }
 
 /// Whether `word`, the repository `transfer` is given with no refspec on `branch`, is the
@@ -693,5 +878,7 @@ impl<'a> Key<'a> {
     }
 }
 
+#[cfg(test)]
+mod hint_tests;
 #[cfg(test)]
 mod tests;

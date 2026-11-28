@@ -25,11 +25,11 @@
 //!   prefix of it Git reads as one, undoes it.
 //! - The list is the keeper's, read once after the run, which runs Git only where nothing
 //!   stands at `.gitdupe` and its staged version is read; where a listed directory moved,
-//!   one public listing under the new places follows (G22). Every other question is an
-//!   `lstat` of a path the words name.
-//! - Where the project's Git tracks a path at or below a new place, `hide` refuses it
-//!   (G11): the hint names instead the `git dupe mv` of each new place back to its old
-//!   name, which the list still hides.
+//!   one public listing under both the old and the new places follows (G22). Every other
+//!   question is an `lstat` of a path the words name.
+//! - Where the project's Git tracks a path at or below an old place (which moved with the
+//!   directory) or a new place (which `hide` refuses, G11), the hint names instead the
+//!   `git dupe mv` of each new place back to its old name, which the list still hides.
 //! - The paths are root-relative and the commands are to be run from the root, as settle's
 //!   remedies say of theirs, each path written after `--` as `offered` and `shell_word`
 //!   write an operand. A path holding `*`, `?`, or `[`, which `hide` and `unhide` refuse as
@@ -69,6 +69,19 @@ pub fn before(words: &[Vec<u8>], workspace: &Workspace) -> Then {
     Then(found)
 }
 
+/// Whether public Git tracks a path at or below any moved directory's old or new place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PublicCollision {
+    None,
+    /// Public Git tracks a path under at least one new place (`hide` refuses it).
+    AtNew,
+    /// Public Git tracks a path under an old place (moved with the directory) and none
+    /// under any new place: hiding the new place would hide the moved public file.
+    AtOld,
+    /// Public Git tracks paths under both old and new places.
+    Both,
+}
+
 /// Writes the hint after a run that ended as `ended`, where it moved a listed directory to
 /// a place nothing hides; a listing that fails gives none.
 pub fn after(then: Then, ended: &Outcome, workspace: &Workspace) {
@@ -80,16 +93,30 @@ pub fn after(then: Then, ended: &Outcome, workspace: &Workspace) {
     if moved.is_empty() {
         return;
     }
-    let places: Vec<Vec<u8>> = moved.iter().map(|moved| moved.to.clone()).collect();
+    let places: Vec<Vec<u8>> = moved
+        .iter()
+        .flat_map(|moved| [moved.from.clone(), moved.to.clone()])
+        .collect();
     let Ok(tracked) = keeper::publicly_tracked(workspace, &places) else {
         return;
     };
-    let refused = moved.iter().any(|moved| {
+    let at_old = moved.iter().any(|moved| {
+        tracked
+            .iter()
+            .any(|path| operand::at_or_below(path, &moved.from))
+    });
+    let at_new = moved.iter().any(|moved| {
         tracked
             .iter()
             .any(|path| operand::at_or_below(path, &moved.to))
     });
-    lines::write(Level::Hint, &line(&moved, refused));
+    let collision = match (at_old, at_new) {
+        (false, false) => PublicCollision::None,
+        (false, true) => PublicCollision::AtNew,
+        (true, false) => PublicCollision::AtOld,
+        (true, true) => PublicCollision::Both,
+    };
+    lines::write(Level::Hint, &line(&moved, collision));
 }
 
 /// The moves of `words` from the user's `prefix`, `directory` saying where a directory
@@ -181,44 +208,17 @@ fn unlisted_moves<'m>(moves: &'m [Move], listed: &BTreeSet<Vec<u8>>, root: &Path
         .collect()
 }
 
-/// The hint for `moved`, at least one: where `refused`, the project's Git tracking a path
-/// at or below a new place, the move of each back.
-fn line(moved: &[&Move], refused: bool) -> Vec<u8> {
+/// The hint for `moved`, at least one: where `collision` is not `None`, the project's Git
+/// tracking a path at or below an old or new place, the move of each back.
+fn line(moved: &[&Move], collision: PublicCollision) -> Vec<u8> {
     let from: Vec<&[u8]> = moved.iter().map(|moved| moved.from.as_slice()).collect();
     let to: Vec<&[u8]> = moved.iter().map(|moved| moved.to.as_slice()).collect();
-    let (it, they_stand) = match moved {
-        [_] => (&b"it"[..], &b"it stands"[..]),
-        _ => (&b"them"[..], &b"they stand"[..]),
+    let (it, they_stand, they_stood) = match moved {
+        [_] => (&b"it"[..], &b"it stands"[..], &b"it stood"[..]),
+        _ => (&b"them"[..], &b"they stand"[..], &b"they stood"[..]),
     };
-    if refused {
-        let backs: Vec<Vec<u8>> = moved
-            .iter()
-            .map(|moved| {
-                [
-                    &b"'git dupe mv --"[..],
-                    &operands(&[&moved.to, &moved.from]),
-                    b"'",
-                ]
-                .concat()
-            })
-            .collect();
-        let backs: Vec<&[u8]> = backs.iter().map(Vec::as_slice).collect();
-        return [
-            &listing(&from)[..],
-            b" moved to ",
-            &listing(&to),
-            b", which .gitdupe does not list, so that what the private repository does not \
-              track where ",
-            they_stand,
-            b" now is visible to public Git, and public Git tracks a path there, so that \
-              git dupe hide refuses it; run from the root, ",
-            &listing(&backs),
-            match moved {
-                [_] => b" moves it back",
-                _ => b" move them back",
-            },
-        ]
-        .concat();
+    if collision != PublicCollision::None {
+        return move_back_line(moved, &from, &to, they_stand, they_stood, collision);
     }
     let mut line = [
         &listing(&from)[..],
@@ -249,6 +249,68 @@ fn line(moved: &[&Move], refused: bool) -> Vec<u8> {
         line.extend_from_slice(b", and run 'git dupe add -- .gitdupe' from the root to stage it");
     }
     line
+}
+
+/// The move-back hint when public Git tracks a path under an old or new place.
+fn move_back_line(
+    moved: &[&Move],
+    from: &[&[u8]],
+    to: &[&[u8]],
+    they_stand: &[u8],
+    they_stood: &[u8],
+    collision: PublicCollision,
+) -> Vec<u8> {
+    let backs: Vec<Vec<u8>> = moved
+        .iter()
+        .map(|moved| {
+            [
+                &b"'git dupe mv --"[..],
+                &operands(&[&moved.to, &moved.from]),
+                b"'",
+            ]
+            .concat()
+        })
+        .collect();
+    let backs: Vec<&[u8]> = backs.iter().map(Vec::as_slice).collect();
+    let reason: Vec<u8> = match collision {
+        PublicCollision::AtNew => {
+            b", and public Git tracks a path there, so that git dupe hide refuses it; ".to_vec()
+        }
+        PublicCollision::AtOld => [
+            &b", and public Git tracks a path where "[..],
+            they_stood,
+            b", so hiding where ",
+            they_stand,
+            b" now could hide a publicly tracked file; ",
+        ]
+        .concat(),
+        PublicCollision::Both => [
+            &b", and public Git tracks paths where "[..],
+            they_stood,
+            b" and where ",
+            they_stand,
+            b" now, so that git dupe hide refuses it; ",
+        ]
+        .concat(),
+        PublicCollision::None => unreachable!(),
+    };
+    [
+        &listing(from)[..],
+        b" moved to ",
+        &listing(to),
+        b", which .gitdupe does not list, so that what the private repository does not \
+          track where ",
+        they_stand,
+        b" now is visible to public Git",
+        &reason,
+        b"run from the root, ",
+        &listing(&backs),
+        match moved {
+            [_] => b" moves it back",
+            _ => b" move them back",
+        },
+    ]
+    .concat()
 }
 
 /// `paths` as operands of one command, each after a space.
@@ -397,7 +459,7 @@ mod tests {
             from: b"notes".to_vec(),
             to: b"my journal".to_vec(),
         };
-        let line = line(&[&one], false);
+        let line = line(&[&one], PublicCollision::None);
         let text = String::from_utf8(line).unwrap();
         let hide = text.find("'git dupe hide -- \"my journal\"'").unwrap();
         let unhide = text.find("'git dupe unhide -- notes'").unwrap();
@@ -408,7 +470,7 @@ mod tests {
             from: b":plans".to_vec(),
             to: b"box/:plans".to_vec(),
         };
-        let text = String::from_utf8(super::line(&[&one, &two], false)).unwrap();
+        let text = String::from_utf8(super::line(&[&one, &two], PublicCollision::None)).unwrap();
         assert!(
             text.contains("'git dupe hide -- \"my journal\" box/:plans'"),
             "{text}"
@@ -426,7 +488,7 @@ mod tests {
             from: b"notes".to_vec(),
             to: b"journal[1]".to_vec(),
         };
-        let text = String::from_utf8(line(&[&starred], false)).unwrap();
+        let text = String::from_utf8(line(&[&starred], PublicCollision::None)).unwrap();
         assert!(!text.contains("git dupe hide"), "{text}");
         assert!(!text.contains("git dupe unhide"), "{text}");
         assert!(
@@ -442,7 +504,7 @@ mod tests {
             from: b"notes".to_vec(),
             to: b"journal".to_vec(),
         };
-        let text = String::from_utf8(line(&[&one], true)).unwrap();
+        let text = String::from_utf8(line(&[&one], PublicCollision::AtNew)).unwrap();
         assert!(!text.contains("'git dupe hide"), "{text}");
         assert!(text.contains("git dupe hide refuses it"), "{text}");
         assert!(
@@ -453,12 +515,34 @@ mod tests {
             from: b"a b".to_vec(),
             to: b"box/a b".to_vec(),
         };
-        let text = String::from_utf8(line(&[&one, &two], true)).unwrap();
+        let text = String::from_utf8(line(&[&one, &two], PublicCollision::AtNew)).unwrap();
         assert!(
             text.ends_with(
                 "'git dupe mv -- journal notes' and 'git dupe mv -- \"box/a b\" \"a b\"' move them back"
             ),
             "{text}"
+        );
+        // When public Git tracks a path only under the old name, `hide` would not refuse
+        // the new name; the line explains the tracked old path without claiming disk
+        // movement and offers move-back.
+        let old = String::from_utf8(line(&[&one], PublicCollision::AtOld)).unwrap();
+        assert!(!old.contains("'git dupe hide"), "{old}");
+        assert!(!old.contains("git dupe hide refuses it"), "{old}");
+        assert!(!old.contains("which moved with it"), "{old}");
+        assert!(old.contains("where it stood"), "{old}");
+        assert!(old.contains("could hide a publicly tracked file"), "{old}");
+        assert!(
+            old.ends_with("run from the root, 'git dupe mv -- journal notes' moves it back"),
+            "{old}"
+        );
+        let both = String::from_utf8(line(&[&one], PublicCollision::Both)).unwrap();
+        assert!(!both.contains("'git dupe hide"), "{both}");
+        assert!(!both.contains("which moved with it"), "{both}");
+        assert!(both.contains("where it stood"), "{both}");
+        assert!(both.contains("git dupe hide refuses it"), "{both}");
+        assert!(
+            both.ends_with("run from the root, 'git dupe mv -- journal notes' moves it back"),
+            "{both}"
         );
     }
 

@@ -76,15 +76,21 @@ fn hinted_in(s: &Scenario, wt: &Worktree, words: &[&str], parts: &[&[u8]]) -> Ou
     ours
 }
 
-/// The hand-back hint for the remote `remote` and the worktree named `worktree`.
-fn hand_back(remote: &str, worktree: &str) -> [Vec<u8>; 4] {
+/// The hand-back hint for the remote `remote`, the source `source`, and the worktree named
+/// `worktree`.
+fn hand_back_source(remote: &str, source: &str, worktree: &str) -> [Vec<u8>; 4] {
     [
         format!("where a private push to {remote}, the private repository of {worktree},"),
         format!("is refused because {worktree} has the branch checked out"),
-        format!("'git dupe push {remote} HEAD:refs/heads/<name>'"),
+        format!("'git dupe push {remote} {source}:refs/heads/<name>'"),
         format!("'git dupe merge <name>', run in {worktree}, takes it"),
     ]
     .map(String::into_bytes)
+}
+
+/// The hand-back hint naming `HEAD` for the remote `remote` and the worktree named `worktree`.
+fn hand_back(remote: &str, worktree: &str) -> [Vec<u8>; 4] {
+    hand_back_source(remote, "HEAD", worktree)
 }
 
 fn parts(owned: &[Vec<u8>]) -> Vec<&[u8]> {
@@ -201,16 +207,28 @@ fn the_pull_hint_still_follows_where_the_push_sends_to_no_other_worktree() {
                 b"'git dupe fetch backup'",
             ],
         );
-        // A refspec, whose source the hint's `HEAD` would not be.
-        hinted_in(
-            s,
-            &wt,
-            &["push", "origin", "main"],
-            &[
-                b"'git dupe pull origin <branch>'",
-                b"'git dupe fetch origin'",
-            ],
-        );
+        // Deletion refspecs (`:main`, `-d`, `--delete`) and wildcard refspecs withhold the
+        // hand-back hint and keep the rejected-push hint instead.
+        for words in [
+            &["push", "origin", ":main"][..],
+            &["push", "-d", "origin", "main"],
+            &["push", "--delete", "origin", "main"],
+            &["push", "origin", "refs/heads/*:refs/heads/*"],
+        ] {
+            let ours = hinted_in(
+                s,
+                &wt,
+                words,
+                &[
+                    b"'git dupe pull origin <branch>'",
+                    b"'git dupe fetch origin'",
+                ],
+            );
+            assert!(
+                !holds(&ours.stderr, b"refs/heads/<name>"),
+                "{words:?}: {ours:?}"
+            );
+        }
         // Words that may move the repository Git takes from the one read: a bundle of
         // options, presumed to take `backup` as a value, and an abbreviation of `--repo`.
         for words in [&["push", "-qv", "backup"][..], &["push", "--rep=backup"]] {
@@ -222,6 +240,143 @@ fn the_pull_hint_still_follows_where_the_push_sends_to_no_other_worktree() {
             &wt,
             &["push"],
             &parts(&hand_back("origin", "the main worktree")),
+        );
+    });
+}
+
+#[test]
+fn a_refspec_or_multi_ref_push_refused_by_another_worktree_names_its_source_and_integrates() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let (main, wt) = attached_from_the_main_worktree(s, "agent");
+
+        // Refspec forms whose source is `main` or `HEAD` each get the hand-back hint
+        // carrying their source instead of the rejected-push `pull` hint.
+        for (words, source) in [
+            (&["push", "origin", "main"][..], "main"),
+            (&["push", "origin", "HEAD"], "HEAD"),
+            (&["push", "-u", "origin", "HEAD"], "HEAD"),
+            (&["push", "origin", "HEAD:main"], "HEAD"),
+        ] {
+            let expected = hand_back_source("origin", source, "the main worktree");
+            let ours = hinted_in(s, &wt, words, &parts(&expected));
+            assert!(
+                !holds(&ours.stderr, b"git dupe pull"),
+                "{words:?}: {ours:?}"
+            );
+        }
+
+        // With `topic` and `HEAD` at distinct commits, `push origin topic:main` offers
+        // pushing `topic` (never `HEAD`), and following those commands integrates `topic`'s
+        // commit into the main worktree.
+        dupe_succeeds(s, &wt.root, &["switch", "-q", "-c", "topic"]);
+        write(&wt.root, "notes/a.md", b"from topic\n");
+        dupe_succeeds(s, &wt.root, &["add", "notes/a.md"]);
+        dupe_succeeds(s, &wt.root, &["commit", "-q", "-m", "topic commit"]);
+        let topic_commit = wt.private(s).git(["rev-parse", "topic"]).succeeds().stdout;
+
+        dupe_succeeds(s, &wt.root, &["switch", "-q", "-c", "other", "main"]);
+        write(&wt.root, "notes/a.md", b"from other\n");
+        dupe_succeeds(s, &wt.root, &["add", "notes/a.md"]);
+        dupe_succeeds(s, &wt.root, &["commit", "-q", "-m", "other commit"]);
+        let head_commit = wt.private(s).git(["rev-parse", "HEAD"]).succeeds().stdout;
+        assert_ne!(topic_commit, head_commit);
+
+        let topic_expected = hand_back_source("origin", "topic", "the main worktree");
+        let ours = hinted_in(
+            s,
+            &wt,
+            &["push", "origin", "topic:main"],
+            &parts(&topic_expected),
+        );
+        assert!(
+            !holds(&ours.stderr, b"HEAD:refs/heads/<name>"),
+            "must not hardcode HEAD for topic:main: {ours:?}"
+        );
+
+        // Multi-ref pushes (`--all`, `--branches`, `--mirror`) and `remote.origin.push`
+        // use `<branch>:refs/heads/<name>` instead of `HEAD` while `HEAD` is on `other`.
+        // Push `other` and `topic` first so only checked-out `main` is rejected and both
+        // `git dupe git` and `git dupe` see the same remote state.
+        dupe_succeeds(s, &wt.root, &["push", "-q", "origin", "other", "topic"]);
+        let placeholder = hand_back_source("origin", "<branch>", "the main worktree");
+        for words in [
+            &["push", "--all", "origin"][..],
+            &["push", "--branches", "origin"],
+        ] {
+            let ours = hinted_in(s, &wt, words, &parts(&placeholder));
+            assert!(
+                !holds(&ours.stderr, b"HEAD:refs/heads/<name>"),
+                "{words:?}: {ours:?}"
+            );
+        }
+        // Real `--mirror` exits 1 with the placeholder hand-back hint.
+        let mirrored = s
+            .git(["dupe", "push", "--mirror", "origin"])
+            .from(&wt.root)
+            .run();
+        assert_eq!(mirrored.end, End::Code(1), "{mirrored:?}");
+        let hints = mirrored.lines("hint");
+        assert_eq!(hints.len(), 1, "{mirrored:?}");
+        let hint = hints[0];
+        for part in &placeholder {
+            assert!(holds(hint, part), "{mirrored:?}");
+        }
+        assert!(!holds(hint, b"HEAD:refs/heads/<name>"), "{mirrored:?}");
+        dupe_succeeds(
+            s,
+            &wt.root,
+            &[
+                "config",
+                "remote.origin.push",
+                "refs/heads/topic:refs/heads/main",
+            ],
+        );
+        let ours = hinted_in(s, &wt, &["push", "origin"], &parts(&placeholder));
+        assert!(!holds(&ours.stderr, b"HEAD:refs/heads/<name>"), "{ours:?}");
+        // Configured deletion-only `remote.origin.push` withholds hand-back.
+        dupe_succeeds(s, &wt.root, &["config", "remote.origin.push", ":main"]);
+        let del_cfg = hinted_in(
+            s,
+            &wt,
+            &["push", "origin"],
+            &[
+                b"'git dupe pull origin <branch>'",
+                b"'git dupe fetch origin'",
+            ],
+        );
+        assert!(!holds(&del_cfg.stderr, b"refs/heads/<name>"), "{del_cfg:?}");
+        dupe_succeeds(s, &wt.root, &["config", "--unset", "remote.origin.push"]);
+
+        // Matching pushes (`push origin :` and `push.default=matching`) use `<branch>`
+        // instead of `HEAD` while `HEAD` is on `other`.
+        let colon = hinted_in(s, &wt, &["push", "origin", ":"], &parts(&placeholder));
+        assert!(
+            !holds(&colon.stderr, b"HEAD:refs/heads/<name>"),
+            "{colon:?}"
+        );
+        dupe_succeeds(s, &wt.root, &["config", "push.default", "matching"]);
+        let matching = hinted_in(s, &wt, &["push", "origin"], &parts(&placeholder));
+        assert!(
+            !holds(&matching.stderr, b"HEAD:refs/heads/<name>"),
+            "{matching:?}"
+        );
+        dupe_succeeds(s, &wt.root, &["config", "--unset", "push.default"]);
+
+        // Following the `topic:main` hint commands integrates `topic`'s commit, not `HEAD`'s.
+        dupe_succeeds(
+            s,
+            &wt.root,
+            &["push", "origin", "topic:refs/heads/from-topic"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "from-topic"]);
+        assert_eq!(
+            main.private(s).git(["rev-parse", "HEAD"]).succeeds().stdout,
+            topic_commit
+        );
+        assert_eq!(
+            fs::read(main.root.join("notes/a.md")).unwrap(),
+            b"from topic\n"
         );
     });
 }

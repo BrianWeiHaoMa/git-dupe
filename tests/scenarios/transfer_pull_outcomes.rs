@@ -168,15 +168,23 @@ fn a_pull_told_to_fast_forward_only_that_cannot_names_the_merge_and_rebase_of_wh
             assert_eq!(ours.end, End::Code(128), "{words:?}: {ours:?}");
             assert!(!holds(&ours.stderr, UNRECONCILED), "{ours:?}");
         }
+        let unmerged: &[&str] = &["ls-files", "-u", "-z"];
         let ff_only = &["pull", "--ff-only"];
-        transfer_asked_after(s, root, ff_only, End::Code(128), true, &[MERGE_HEAD]);
+        transfer_asked_after(
+            s,
+            root,
+            ff_only,
+            End::Code(128),
+            true,
+            &[MERGE_HEAD, unmerged],
+        );
         transfer_asked_after(
             s,
             root,
             &["pull", "--ff-only", "origin", "main"],
             End::Code(128),
             false,
-            &[MERGE_HEAD],
+            &[MERGE_HEAD, unmerged],
         );
         for words in [
             &["pull", "--ff-only", "-h"][..],
@@ -429,5 +437,82 @@ fn a_pull_stopped_at_its_merges_conflict_names_the_private_merge() {
         assert!(holds_the_remotes_main(s, &t));
         let asked = s.private(root).git(MERGE_HEAD).run();
         assert_eq!(asked.end, End::Code(1), "{asked:?}");
+    });
+}
+
+#[test]
+fn a_pull_during_a_stopped_rebase_or_unmerged_index_follows_strict_precedence() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let t = s.pushed_workspace("workspace");
+        let root = &t.root;
+        committing(s, root);
+        remote_moves_on(s, &t, "shared");
+        write(root, "notes/shared.md", b"here\n");
+        dupe_succeeds(s, root, &["add", "notes/shared.md"]);
+        dupe_succeeds(s, root, &["commit", "-m", "shared here"]);
+
+        // Start a stopped private rebase with a conflict.
+        let stopped = hinted(s, root, &["pull", "--rebase"], &STOPPED_REBASE);
+        assert_eq!(stopped.end, End::Code(1), "{stopped:?}");
+
+        // Repeating `pull` in any mode while the rebase stands stopped exits 128 with
+        // `STOPPED_REBASE`, never `pull.rebase`, `FETCH_HEAD`, or the generic unmerged hint.
+        for words in [
+            &["pull"][..],
+            &["pull", "--ff-only"],
+            &["pull", "--rebase"],
+            &["pull", "--no-rebase"],
+        ] {
+            let ours = hinted(s, root, words, &STOPPED_REBASE);
+            assert_eq!(ours.end, End::Code(128), "{words:?}: {ours:?}");
+            assert!(!holds(&ours.stderr, UNRECONCILED), "{words:?}: {ours:?}");
+            assert!(
+                !holds(&ours.stderr, FAST_FORWARD_ONLY[0]),
+                "{words:?}: {ours:?}"
+            );
+            assert!(
+                !holds(&ours.stderr, b"'git dupe rm <path>'"),
+                "{words:?}: {ours:?}"
+            );
+        }
+        // `RebaseStopped` is pure `lstat`: zero extra Git runs after `pull`.
+        transfer_asked_after(s, root, &["pull"], End::Code(128), true, &[]);
+        dupe_succeeds(s, root, &["rebase", "--abort"]);
+
+        // Now create unmerged entries without `MERGE_HEAD` or a stopped rebase via a
+        // conflicting `stash pop`.
+        write(root, "notes/shared.md", b"stashed\n");
+        dupe_succeeds(s, root, &["stash", "push"]);
+        write(root, "notes/shared.md", b"committed\n");
+        dupe_succeeds(s, root, &["add", "notes/shared.md"]);
+        dupe_succeeds(s, root, &["commit", "-m", "before pop"]);
+        let popped = s.git(["dupe", "stash", "pop"]).from(root).run();
+        assert_eq!(popped.end, End::Code(1), "{popped:?}");
+        assert_eq!(s.private(root).git(MERGE_HEAD).run().end, End::Code(1));
+
+        let unmerged_hint: [&[u8]; 3] = [
+            b"'git dupe add <path>'",
+            b"'git dupe rm <path>'",
+            b"plain 'git add' and 'git rm' act on the project's repository",
+        ];
+        for words in [&["pull"][..], &["pull", "--ff-only"]] {
+            let ours = hinted(s, root, words, &unmerged_hint);
+            assert_eq!(ours.end, End::Code(128), "{words:?}: {ours:?}");
+            assert!(!holds(&ours.stderr, UNRECONCILED), "{words:?}: {ours:?}");
+            assert!(
+                !holds(&ours.stderr, FAST_FORWARD_ONLY[0]),
+                "{words:?}: {ours:?}"
+            );
+        }
+        let unmerged_cmd: &[&str] = &["ls-files", "-u", "-z"];
+        transfer_asked_after(
+            s,
+            root,
+            &["pull"],
+            End::Code(128),
+            true,
+            &[MERGE_HEAD, unmerged_cmd],
+        );
     });
 }

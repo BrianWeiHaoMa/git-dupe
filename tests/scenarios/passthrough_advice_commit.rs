@@ -220,22 +220,29 @@ fn a_commit_ends_with_the_hint_of_a_stopped_cherry_pick_alone() {
         assert_eq!(picked.end, End::Code(1), "{picked:?}");
         // One question where a cherry-pick stands.
         asked_after(s, &root, &["commit", "-m", "picked"], End::Code(1), &[PICK]);
-        // Git refuses an amend while a pick stands, exit 128: neither entry follows, and
-        // nothing is asked.
+        // Git refuses an amend while an empty pick stands, exit 128: no unmerged entries
+        // exist, so no hint follows and only `ls-files -u -z` is asked.
+        let unmerged: &[&str] = &["ls-files", "-u", "-z"];
         let amend = ["commit", "--amend", "--no-edit"];
         let refused = unhinted(s, &root, &amend);
         assert_eq!(refused.end, End::Code(128), "{refused:?}");
-        asked_after(s, &root, &amend, End::Code(128), &[]);
+        asked_after(s, &root, &amend, End::Code(128), &[unmerged]);
         s.private(&root).git(["cherry-pick", "--abort"]).succeeds();
 
         // A revert resolved to what `HEAD` holds is empty: a commit refuses while it stands.
         let reverted = s.private(&root).git(["revert", "HEAD~1"]).run();
         assert_eq!(reverted.end, End::Code(1), "{reverted:?}");
-        // Over the unresolved conflict Git refuses the commit with 128: no hint, no question.
+        // Over the unresolved conflict Git refuses the commit with 128: the unmerged-index
+        // hint follows, naming `git dupe add` and `git dupe rm`.
         let unresolved = ["commit", "-m", "x"];
-        let refused = unhinted(s, &root, &unresolved);
+        let refused = hinted(
+            s,
+            &root,
+            &unresolved,
+            &[b"'git dupe add <path>'", b"'git dupe rm <path>'"],
+        );
         assert_eq!(refused.end, End::Code(128), "{refused:?}");
-        asked_after(s, &root, &unresolved, End::Code(128), &[]);
+        asked_after(s, &root, &unresolved, End::Code(128), &[unmerged]);
         write(&root, "notes.txt", b"three\n");
         private_add(s, &root, "notes.txt");
         // Resolved, the commit exits 1 while the revert stands: Git's advice names only the

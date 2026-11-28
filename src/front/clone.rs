@@ -20,6 +20,7 @@ use super::outcome::{self, Outcome};
 use super::places::{self, Refusing};
 use crate::attachment::{self, Cloned, Kept, NotCloned, Standing, Written};
 use crate::guards::pathspec;
+use crate::guards::places::Worktree;
 use crate::guards::quoted::shell_word;
 use crate::runner::locate::Workspace;
 
@@ -98,11 +99,8 @@ pub fn run(workspace: &Workspace, words: &[Vec<u8>], url: &[u8], branch: Option<
             Outcome::Answered
         }
         Ok(Cloned::NoBranch) => {
-            lines::write(
-                Level::Hint,
-                b"the private remote has no branch yet, so nothing was checked out; \
-                  commit here, then 'git dupe push -u origin HEAD' starts its history",
-            );
+            let worktree = places.private_repository_named_by(url, &workspace.private_directory());
+            lines::write(Level::Hint, &no_branch_hint(worktree));
             Outcome::Answered
         }
         Err(NotCloned::Attached) => outcome::refuse(
@@ -131,6 +129,34 @@ pub fn run(workspace: &Workspace, words: &[Vec<u8>], url: &[u8], branch: Option<
             outcome::failed(failed)
         }
         Err(NotCloned::Failed(failed)) => outcome::failed(failed),
+    }
+}
+
+/// The hint after cloning a private repository with no branch yet: when `worktree` is
+/// another worktree of this project, guides pushing to a new branch name there and merging
+/// it in that worktree, because pushing `HEAD` onto a branch that worktree has checked out
+/// is refused once it commits; otherwise names `git dupe push -u origin HEAD`.
+fn no_branch_hint(worktree: Option<&Worktree>) -> Vec<u8> {
+    match worktree {
+        None => b"the private remote has no branch yet, so nothing was checked out; \
+            commit here, then 'git dupe push -u origin HEAD' starts its history"
+            .to_vec(),
+        Some(worktree) => {
+            let worktree = worktree.named();
+            [
+                &b"the private repository of "[..],
+                &worktree,
+                b" has no branch yet, so nothing was checked out; commit here, then \
+                  'git dupe push origin HEAD:refs/heads/<name>' pushes to a branch name neither \
+                  checked out nor already a branch or tag there, and 'git dupe merge <name>' \
+                  (with --allow-unrelated-histories if ",
+                &worktree,
+                b" also committed), run in ",
+                &worktree,
+                b", takes it",
+            ]
+            .concat()
+        }
     }
 }
 
@@ -446,6 +472,38 @@ mod tests {
         assert!(holds(
             &obstructed(b"two $words", Standing::File, true),
             b"'git dupe ls-files -- \"two \\$words\"' run from the root lists them"
+        ));
+    }
+
+    #[test]
+    fn no_branch_hint_adapts_for_another_worktree_and_keeps_bare_flow() {
+        let bare = no_branch_hint(None);
+        assert!(holds(&bare, b"no branch yet"));
+        assert!(holds(&bare, b"'git dupe push -u origin HEAD'"));
+        assert!(!holds(&bare, b"merge <name>"));
+
+        let main = no_branch_hint(Some(&Worktree::Main));
+        assert!(holds(&main, b"the main worktree"));
+        assert!(holds(&main, b"no branch yet"));
+        assert!(holds(
+            &main,
+            b"'git dupe push origin HEAD:refs/heads/<name>'"
+        ));
+        assert!(holds(
+            &main,
+            b"neither checked out nor already a branch or tag there"
+        ));
+        assert!(holds(
+            &main,
+            b"'git dupe merge <name>' (with --allow-unrelated-histories if the main worktree also committed), run in the main worktree"
+        ));
+        assert!(!holds(&main, b"push -u origin HEAD"));
+
+        let linked = no_branch_hint(Some(&Worktree::Linked(b"agent".to_vec())));
+        assert!(holds(&linked, b"worktree agent"));
+        assert!(holds(
+            &linked,
+            b"'git dupe merge <name>' (with --allow-unrelated-histories if worktree agent also committed), run in worktree agent"
         ));
     }
 

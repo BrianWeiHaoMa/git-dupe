@@ -153,10 +153,14 @@ fn the_hand_back_hint_takes_the_rejected_one_s_place_after_exit_1() {
                 back: Some(HandBack {
                     remote: origin(),
                     worktree: worktree.clone(),
+                    source: HandBackSource::Head,
                 }),
             };
             let hint = unasked(&then, &git(1)).unwrap();
-            assert_eq!(hint, handed_back(b"origin", &worktree));
+            assert_eq!(
+                hint,
+                handed_back(b"origin", &worktree, &HandBackSource::Head)
+            );
             let text = String::from_utf8(hint).unwrap();
             let named = std::str::from_utf8(named).unwrap();
             assert!(
@@ -187,11 +191,51 @@ fn the_hand_back_hint_takes_the_rejected_one_s_place_after_exit_1() {
         }
     }
     // A remote that is no word a shell keeps whole is named as a placeholder.
-    let hint = handed_back(b"-x", &Worktree::Main);
+    let hint = handed_back(b"-x", &Worktree::Main, &HandBackSource::Head);
     assert!(holds_bytes(
         &hint,
         b"'git dupe push <remote> HEAD:refs/heads/<name>'"
     ));
+    let hint = handed_back(
+        b"origin",
+        &Worktree::Main,
+        &HandBackSource::Named(b"topic".to_vec()),
+    );
+    assert!(holds_bytes(
+        &hint,
+        b"'git dupe push origin topic:refs/heads/<name>'"
+    ));
+    let hint = handed_back(b"origin", &Worktree::Main, &HandBackSource::Placeholder);
+    assert!(holds_bytes(
+        &hint,
+        b"'git dupe push origin <branch>:refs/heads/<name>'"
+    ));
+    // `<remote>/<refspec>` typo on exit 128 asks nothing and names `git dupe push <remote> <refspec>`
+    // (preserving `--dry-run` when typed).
+    let typo = push(
+        Some(Refused::LooksLikeRef {
+            remote: origin(),
+            refspec: b"main".to_vec(),
+            dry_run: false,
+        }),
+        Some("origin/main"),
+    );
+    assert_eq!(
+        unasked(&typo, &git(128)),
+        Some(looks_like_ref(b"origin", b"main", false))
+    );
+    let typo_dry = push(
+        Some(Refused::LooksLikeRef {
+            remote: origin(),
+            refspec: b"main".to_vec(),
+            dry_run: true,
+        }),
+        Some("origin/main"),
+    );
+    assert_eq!(
+        unasked(&typo_dry, &git(128)),
+        Some(looks_like_ref(b"origin", b"main", true))
+    );
 }
 
 fn holds_bytes(text: &[u8], part: &[u8]) -> bool {
@@ -205,9 +249,18 @@ const NO_MERGE: [(Question, Answer); 2] = [
     (Question::Merging, Answer::No),
 ];
 
+/// After a `pull` that exited 128, the questions that find no rebase stopped, no merge in
+/// progress, and no unmerged index entries.
+const NO_CONFLICT_128: [(Question, Answer); 3] = [
+    (Question::RebaseStopped, Answer::No),
+    (Question::Merging, Answer::No),
+    (Question::Unmerged, Answer::No),
+];
+
 /// In the table's order, the first that holds: a branch with no upstream after 1, an
 /// unchosen way after 128, a detached `HEAD` after 1, fast-forward only after 128; after 0
-/// alone, the one question. Each after no merge in progress was found.
+/// alone, the one question. Each after no rebase stopped, no merge in progress, and (on
+/// exit 128) no unmerged index entries were found.
 #[test]
 fn a_pull_hints_in_the_tables_order_the_first_that_holds() {
     // Given a URL or a path, Git has the remote's `HEAD` to merge, and its advice after 128
@@ -223,9 +276,16 @@ fn a_pull_hints_in_the_tables_order_the_first_that_holds() {
             (Some(Diverging::FastForwardOnly), Some(FAST_FORWARD_ONLY)),
         ] {
             let then = pull(Some(unnamed), diverging);
-            let after = |ended| answering(&then, &ended, &NO_MERGE);
-            assert_eq!(after(git(1)).as_deref(), Some(line), "{then:?}");
-            assert_eq!(after(git(128)).as_deref(), after_128, "{then:?}");
+            assert_eq!(
+                answering(&then, &git(1), &NO_MERGE).as_deref(),
+                Some(line),
+                "{then:?}"
+            );
+            assert_eq!(
+                answering(&then, &git(128), &NO_CONFLICT_128).as_deref(),
+                after_128,
+                "{then:?}"
+            );
             for ended in &others {
                 assert_eq!(answering(&then, ended, &NO_MERGE), None, "{then:?}");
             }
@@ -238,23 +298,46 @@ fn a_pull_hints_in_the_tables_order_the_first_that_holds() {
     ] {
         let then = pull(None, Some(diverging));
         assert_eq!(
-            answering(&then, &git(128), &NO_MERGE).as_deref(),
+            answering(&then, &git(128), &NO_CONFLICT_128).as_deref(),
             Some(line)
         );
         // Exit 1 with no rebase stopped, a signal numbered 128, or no run: none.
-        let not_stopped = [
-            NO_MERGE[0],
-            NO_MERGE[1],
-            (Question::RebaseStopped, Answer::No),
-        ];
-        assert_eq!(answering(&then, &git(1), &not_stopped), None);
+        assert_eq!(answering(&then, &git(1), &NO_MERGE), None);
         for ended in [git(129), Outcome::Git(End::Signal(128))] {
             assert_eq!(answering(&then, &ended, &NO_MERGE), None, "{then:?}");
         }
         assert_eq!(unasked(&then, &Outcome::Refused), None, "{then:?}");
     }
-    for ended in [git(128), git(2), Outcome::Git(End::Signal(2))] {
+    assert_eq!(
+        answering(&pull(None, None), &git(128), &NO_CONFLICT_128),
+        None
+    );
+    for ended in [git(2), Outcome::Git(End::Signal(2))] {
         assert_eq!(answering(&pull(None, None), &ended, &NO_MERGE), None);
+    }
+    // Exit 128 with unmerged entries (and no rebase or merge standing) draws
+    // `UNMERGED_CONFLICTS` ahead of `UNRECONCILED` and `FAST_FORWARD_ONLY`.
+    let unmerged_128 = [
+        (Question::RebaseStopped, Answer::No),
+        (Question::Merging, Answer::No),
+        (Question::Unmerged, Answer::Yes),
+    ];
+    for then in [
+        pull(None, None),
+        pull(None, Some(Diverging::Unchosen)),
+        pull(None, Some(Diverging::FastForwardOnly)),
+    ] {
+        assert_eq!(
+            answering(&then, &git(128), &unmerged_128).as_deref(),
+            Some(advice::UNMERGED_CONFLICTS),
+            "{then:?}"
+        );
+        let unanswered = [
+            (Question::RebaseStopped, Answer::No),
+            (Question::Merging, Answer::No),
+            (Question::Unmerged, Answer::Unanswered),
+        ];
+        assert_eq!(answering(&then, &git(128), &unanswered), None, "{then:?}");
     }
 }
 
@@ -289,13 +372,22 @@ fn a_pull_that_left_a_merge_in_progress_draws_the_merge_line_first() {
             );
         }
     }
-    // Beside a stopped rebase, `MERGE_HEAD` is not asked, and exit 1 gets the rebase's line,
-    // the stop asked again where `after_the_pull` reads it.
+    // Beside a stopped rebase, `MERGE_HEAD` is not asked, and exit 1 or 128 gets the
+    // rebase's line directly ahead of divergence and fast-forward-only hints.
     let stopped = (Question::RebaseStopped, Answer::Yes);
-    assert_eq!(
-        answering(&pull(None, None), &git(1), &[stopped, stopped]).as_deref(),
-        Some(advice::REBASE)
-    );
+    for then in [
+        pull(None, None),
+        pull(None, Some(Diverging::Unchosen)),
+        pull(None, Some(Diverging::FastForwardOnly)),
+    ] {
+        for code in [1, 128] {
+            assert_eq!(
+                answering(&then, &git(code), &[stopped]).as_deref(),
+                Some(advice::REBASE),
+                "{then:?} exit {code}"
+            );
+        }
+    }
     // Neither `push` nor any other command asks it.
     for then in [Then::Nothing, Then::NoRemoteChosen, push(None, None)] {
         unasked(&then, &git(2));
@@ -314,36 +406,29 @@ fn answering(then: &Then, ended: &Outcome, answers: &[(Question, Answer)]) -> Op
     hint
 }
 
-/// A rebase a `pull` left stopped draws its line where nothing is unmerged: after exit 0 an
-/// `edit` or a `break`, no conflict, and the index is not asked; after exit 1 the index
-/// tells a conflict, which draws none, from a failed reword or an unreadable todo list.
+/// A rebase a `pull` left stopped draws its line whatever the index holds: at exit 0, 1,
+/// and 128, nothing is asked of the index or `MERGE_HEAD`.
 #[test]
 fn a_pull_left_stopped_draws_the_rebases_line_whatever_the_index_holds() {
     let then = pull(None, None);
     let stopped = (Question::RebaseStopped, Answer::Yes);
-    // The stop decides at either end: nothing is asked of the index, nor, after exit 1,
-    // of `MERGE_HEAD`.
-    assert_eq!(
-        answering(&then, &git(0), &[stopped]).as_deref(),
-        Some(advice::REBASE)
-    );
-    assert_eq!(
-        answering(&then, &git(1), &[stopped, stopped]).as_deref(),
-        Some(advice::REBASE)
-    );
+    for code in [0, 1, 128] {
+        assert_eq!(
+            answering(&then, &git(code), &[stopped]).as_deref(),
+            Some(advice::REBASE),
+            "exit {code}"
+        );
+    }
     // No rebase stopped and no merge in progress, after exit 1: no hint.
-    let none = (Question::RebaseStopped, Answer::No);
-    assert_eq!(
-        answering(&then, &git(1), &[NO_MERGE[0], NO_MERGE[1], none]),
-        None
-    );
+    assert_eq!(answering(&then, &git(1), &NO_MERGE), None);
     let unanswered = (Question::RebaseStopped, Answer::Unanswered);
     assert_eq!(answering(&then, &git(1), &[unanswered]), None);
 }
 
 /// After a `pull` that exited 0 with no rebase stopped, whatever else the guard decided, the
 /// index is asked once, and an unmerged entry, which only an autostash that came back with
-/// conflicts leaves there, draws the autostash's line; nothing is asked after any other end.
+/// conflicts leaves there, draws the autostash's line; on exit 128 it draws the unmerged
+/// conflict line instead, and on other exits it is not asked.
 #[test]
 fn a_pull_that_exited_0_asks_about_unmerged_entries_once() {
     for then in [
@@ -359,9 +444,14 @@ fn a_pull_that_exited_0_asks_about_unmerged_entries_once() {
         assert_eq!(unmerged(Answer::No), None);
         assert_eq!(unmerged(Answer::Unanswered), None);
     }
-    for ended in [git(128), Outcome::Git(End::Signal(9))] {
-        assert_eq!(answering(&pull(None, None), &ended, &NO_MERGE), None);
-    }
+    assert_eq!(
+        answering(&pull(None, None), &git(128), &NO_CONFLICT_128),
+        None
+    );
+    assert_eq!(
+        answering(&pull(None, None), &Outcome::Git(End::Signal(9)), &NO_MERGE),
+        None
+    );
     assert_eq!(unasked(&pull(None, None), &Outcome::Refused), None);
     // Neither `push` nor any other command asks it.
     for then in [

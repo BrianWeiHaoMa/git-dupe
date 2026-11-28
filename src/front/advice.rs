@@ -2,9 +2,10 @@
 //! command for (`Holds/G19`, G25): `rebase` and `am` stopped, `rebase` and `merge` whose
 //! autostash came back with conflicts, a `merge` that left a merge in progress,
 //! `cherry-pick` and `revert` stopped, `commit --amend` refusing and `commit` refusing
-//! while a cherry-pick or a rebase's pick stands, `checkout` and `switch` leaving a branch
-//! for a detached `HEAD` or, given `-m`, going to another branch with conflicts, and
-//! `branch -d` refusing. Copied under `git dupe`, Git's command would act on the project's
+//! while a cherry-pick or a rebase's pick stands, `merge`, `cherry-pick`, `revert`, and
+//! `commit` refused (exit 128) while unmerged entries stand in the private index, `checkout`
+//! and `switch` leaving a branch for a detached `HEAD` or, given `-m`, going to another
+//! branch with conflicts, and `branch -d` refusing. Copied under `git dupe`, Git's command would act on the project's
 //! repository; the hint names the `git dupe` form. The hint after a `mv` of a directory
 //! `.gitdupe` lists, which answers no advice of Git's, is `rename`'s.
 //!
@@ -156,6 +157,17 @@ pub(super) const AUTOSTASH: &[u8] = b"the private changes Git stashed before mer
     conflicts and all, and 'git dupe stash pop' applies the entry again later; plain \
     'git add', 'git stash', and 'git reset' act on the project's repository";
 
+/// The line after a command refused, exit 128, while the private index holds unmerged
+/// entries and no stopped rebase or in-progress merge, cherry-pick, or revert hint
+/// decided first (`Holds/G19`, `Holds/G18`, G25): Git's advice names plain
+/// `git add/rm <file>`, which acts on the project's repository.
+pub(super) const UNMERGED_CONFLICTS: &[u8] = b"the private index has unmerged files: fix \
+    each conflict in the working tree, then 'git dupe add <path>' or 'git dupe rm <path>' \
+    marks it resolved for an ordinary filename (use 'git --literal-pathspecs dupe git add \
+    -- <path>' or 'git --literal-pathspecs dupe rm -- <path>' for a name starting with - or \
+    : or holding pathspec metacharacters); plain 'git add' and 'git rm' act on the \
+    project's repository";
+
 // Conditioned: exit 1 alone does not prove the amend empty. A root commit has no `HEAD^`.
 const EMPTY_AMEND: &[u8] = b"where the private amend would have left the commit empty, the \
     same 'git dupe commit' as typed with --allow-empty added amends it all the same, and, on \
@@ -173,7 +185,7 @@ const MERGED_CHANGES: &[u8] = b"the private changes carried across the switch ca
 
 /// The entries of the table, in its order: where a word has several, the first whose
 /// words, end, and state hold decides.
-const FAMILIES: [Family; 14] = [
+const FAMILIES: [Family; 18] = [
     Family {
         word: b"rebase",
         excluding: None,
@@ -272,6 +284,34 @@ const FAMILIES: [Family; 14] = [
         trigger: Trigger::Carried,
         line: MERGED_CHANGES,
     },
+    Family {
+        word: b"merge",
+        excluding: None,
+        requiring: None,
+        trigger: Trigger::RefusedUnmerged,
+        line: UNMERGED_CONFLICTS,
+    },
+    Family {
+        word: b"cherry-pick",
+        excluding: None,
+        requiring: None,
+        trigger: Trigger::RefusedUnmerged,
+        line: UNMERGED_CONFLICTS,
+    },
+    Family {
+        word: b"revert",
+        excluding: None,
+        requiring: None,
+        trigger: Trigger::RefusedUnmerged,
+        line: UNMERGED_CONFLICTS,
+    },
+    Family {
+        word: b"commit",
+        excluding: None,
+        requiring: None,
+        trigger: Trigger::RefusedUnmerged,
+        line: UNMERGED_CONFLICTS,
+    },
 ];
 
 /// A command word whose run Git's advice may follow, and when the hint follows it: one
@@ -318,6 +358,8 @@ enum Trigger {
     ExitedOneWhile(&'static str),
     /// A run that exited 0, while `ls-files -u -z` lists an unmerged entry.
     Unmerged,
+    /// A run that exited 128, while `ls-files -u -z` lists an unmerged entry.
+    RefusedUnmerged,
     /// A run that exited 0 and left a branch for a detached `HEAD`: `symbolic-ref -q HEAD`
     /// exited 0 before it and exits 1 after it.
     Detached,
@@ -586,6 +628,9 @@ fn follows(
             }
         }
         Trigger::Unmerged => exited_0 && ask(Question::Unmerged) == Answer::Yes,
+        Trigger::RefusedUnmerged => {
+            *end == End::Code(128) && ask(Question::Unmerged) == Answer::Yes
+        }
         Trigger::Detached => exited_0 && ask(Question::OnABranch) == Answer::No,
         Trigger::Carried => {
             exited_0

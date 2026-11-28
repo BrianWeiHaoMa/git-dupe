@@ -169,6 +169,24 @@ impl Places {
         })
     }
 
+    /// Whether `word` is a URL/SCP destination or names any local path Git may open for it
+    /// (`X`, `X/.git`, `X.git`, `X.git/.git`, S13) that exists on disk.
+    pub fn exists_as_local_or_is_url(&self, word: &[u8]) -> bool {
+        let from = ReadFrom {
+            root: &self.root,
+            outside: self.outside.as_deref(),
+            home: self.home.as_deref(),
+        };
+        destination::forms(word, from)
+            .iter()
+            .any(|form| match form {
+                Form::Url { .. } => true,
+                Form::Local(path) => {
+                    crate::bytes::name(path).is_some_and(|name| Path::new(name).exists())
+                }
+            })
+    }
+
     /// The public place `word` names, asked of the word whole and, when it holds `=`, of
     /// the part after its first `=`; `None` when neither names one.
     pub fn named_by(&self, word: &[u8]) -> Option<&Place> {
@@ -501,5 +519,42 @@ mod tests {
         assert_eq!(places.named_by(&absolute), Some(&up));
         assert_eq!(places.named_by(b"--repo=~/up/"), Some(&up));
         assert_eq!(places.named_by(b"~up"), None);
+    }
+
+    #[test]
+    fn exists_as_local_or_is_url_checks_all_four_s13_local_forms_and_urls() {
+        let scratch = Scratch(
+            std::env::temp_dir().join(format!("git-dupe-local-forms-{}", std::process::id())),
+        );
+        let _ = fs::remove_dir_all(&scratch.0);
+        let root = scratch.0.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let from = ReadFrom {
+            root: &root,
+            outside: None,
+            home: None,
+        };
+        let places = Places::new([], [], [], from);
+        assert!(!places.exists_as_local_or_is_url(b"origin/main"));
+        // URL and SCP words are never treated as `<remote>/<branch>`.
+        assert!(places.exists_as_local_or_is_url(b"https://origin/main"));
+        assert!(places.exists_as_local_or_is_url(b"git@host:origin/main"));
+        // Each of S13's four local path forms (`X`, `X/.git`, `X.git`, `X.git/.git`).
+        for created in [
+            "origin/a",
+            "origin/b/.git",
+            "origin/c.git",
+            "origin/d.git/.git",
+        ] {
+            fs::create_dir_all(root.join(created)).unwrap();
+        }
+        for word in [&b"origin/a"[..], b"origin/b", b"origin/c", b"origin/d"] {
+            assert!(
+                places.exists_as_local_or_is_url(word),
+                "{}",
+                word.escape_ascii()
+            );
+        }
+        assert!(!places.exists_as_local_or_is_url(b"origin/e"));
     }
 }

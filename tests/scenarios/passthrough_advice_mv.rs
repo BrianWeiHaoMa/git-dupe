@@ -288,15 +288,60 @@ fn a_new_place_under_which_the_project_tracks_a_path_is_offered_the_move_back() 
 }
 
 #[test]
+fn an_old_place_holding_a_publicly_tracked_file_is_offered_the_move_back() {
+    under_each_release(|s| {
+        let root = fixture(s, "workspace-11");
+        // Publicly tracked `notes/shared.md` stands inside the hidden `notes/` directory.
+        write(&root, "notes/shared.md", b"shared public\n");
+        s.git(["add", "-f", "notes/shared.md"])
+            .from(&root)
+            .succeeds();
+        s.commit_public(&root);
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "notes", "journal"],
+            &[
+                b"'git dupe mv -- journal notes'",
+                b"run from the root",
+                b"where it stood",
+                b"could hide a publicly tracked file",
+            ],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        let hint = hint_line(&moved);
+        let text = String::from_utf8(hint.clone()).unwrap();
+        assert!(!text.contains("git dupe hide -- journal"), "{text}");
+        assert!(!text.contains("git dupe hide refuses it"), "{text}");
+        assert!(!text.contains("which moved with it"), "{text}");
+        let commands = named_commands(&hint);
+        assert_eq!(commands, ["git dupe mv -- journal notes"]);
+
+        // Following the move-back command restores the public file where public Git expects it.
+        run_as_written(s, &root, &commands);
+        assert_eq!(
+            fs::read(root.join("notes/shared.md")).unwrap(),
+            b"shared public\n"
+        );
+        assert_eq!(fs::read(root.join("notes/draft.md")).unwrap(), b"draft\n");
+        assert!(!publicly_seen(s, &root, "notes/"));
+        assert!(!publicly_seen(s, &root, "journal/"));
+    });
+}
+
+#[test]
 fn the_list_costs_no_git_run_while_gitdupe_stands_on_disk() {
     under_each_release(|s| {
         let root = fixture(s, "workspace-7");
-        // The list costs none; the new place is asked of the public index once.
+        // The list costs none; both the old and the new places are asked of the public index
+        // in one `ls-files` run (G22).
         let listing: &[&str] = &[
             "ls-files",
             "-z",
             "--full-name",
             "--",
+            ":(top,literal)notes",
             ":(top,literal)journal",
         ];
         asked_after(

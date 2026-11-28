@@ -42,16 +42,18 @@ config pull.rebase false, after each of the following; Git's output and exit
 status are unchanged:
 
   a rebase or am that ends with one stopped
-  a pull whose rebase stops, at a conflict or at an edit
+  a pull whose rebase stops, or that fails while a rebase stands
   a merge, rebase, or pull whose autostash comes back with conflicts
   a merge, or a pull, that fails and leaves a merge in progress
   a cherry-pick or revert without -n that fails, leaving one stopped
+  a commit, cherry-pick, revert, merge, or pull refused over conflicts
   a commit that exits 1 while a cherry-pick is stopped
   a commit --amend without --allow-empty that exits 1, as empty ones do
   a checkout or switch without --detach or -q that detaches HEAD
   a checkout -m or switch -m to another branch whose changes conflict
   a branch -d, in any spelling, that exits 1
   a failed push that names no remote while the configuration chooses none
+  a push naming <remote>/<refspec> instead of <remote> <refspec>
   a push or pull on a branch with no upstream, even one with no commit
   a push to an upstream of another name than the branch's
   a push or pull from a detached HEAD
@@ -62,42 +64,58 @@ status are unchanged:
   an add of a path the private repository ignores
   an add given no path that does nothing, as Git's does
 
-A push or pull on such a branch, or a push to an upstream of another name,
-gets its hint where Git refuses it given no refspec and either no remote or
-the branch's own: its branch.<name>.remote, or, for a push where that is
+A push given <remote>/<refspec> alone that exits 128, where <remote> is a
+configured private remote, <remote>/<refspec> is neither a configured remote
+nor an existing local path, and the push options are read plainly, gets a hint
+naming git dupe push <remote> <refspec> (preserving --dry-run when typed). A
+push or pull on a branch with no upstream, or a push to an upstream of another
+name, gets its hint where Git refuses it given no refspec and either no remote
+or the branch's own: its branch.<name>.remote, or, for a push where that is
 unset, the only remote configured, else origin. One from a detached HEAD gets
 its hint where it fails given no refspec. A pull gets either only where it
 exits 1: given a URL or a path, it merges the remote's HEAD, and where it
 cannot, it exits 128.
 
-A push given no refspec that exits 1, where the one URL it sends to, the
-remote's pushurl where one is set, else its url, or the path typed in place of
-a remote, names the private repository of another worktree of the project, gets
-in place of the hint that names git dupe pull the one that names git dupe push
-<remote> HEAD:refs/heads/<name>, which sends the branch to a branch of a name
-no branch or tag there has, and git dupe merge <name>, run in that worktree,
-which takes it: by default Git refuses a push to the branch a worktree has
-checked out, the one a worktree attached from its private repository tracks. A
-push among whose options is one git-dupe does not list as taking no value, a
-bundle of them, or --repo, any of which may change where Git sends it, gets the
-hint that names git dupe pull.
+A push that exits 1, where the one URL it sends to, the remote's pushurl where
+one is set, else its url, or the path typed in place of a remote, names the
+private repository of another worktree of the project, gets in place of the
+hint that names git dupe pull the one that names git dupe push <remote>
+<source>:refs/heads/<name> (HEAD for a bare push, the refspec's source for a
+single refspec, or <branch> for --all, --branches, --mirror, a matching push
+such as : or push.default=matching, several refspecs, or remote.<name>.push),
+which sends the branch to a branch of a name no branch or tag there has, and
+git dupe merge <name>, run in that worktree, which takes it: by default Git
+refuses a push to the branch a worktree has checked out, the one a worktree
+attached from its private repository tracks. A deletion push (-d, --delete, or
+:dst), a wildcard refspec, or a push among whose options is one git-dupe does
+not list as taking no value, a bundle of them, or --repo, any of which may
+change where Git sends it, gets the hint that names git dupe pull.
 
-While a rebase stands stopped, a cherry-pick or revert gets no hint, and a
-commit that exits 1 while a cherry-pick is stopped gets the rebase's, as
-where the rebase stopped at a pick that became empty. A stopped am is no
-rebase: beside one, each gets its hint as anywhere else.
+While a rebase stands stopped, a failed pull gets the rebase's hint ahead of
+any other, a cherry-pick or revert gets no in-progress pick hint, and a commit
+that exits 1 while a cherry-pick is stopped gets the rebase's, as where the
+rebase stopped at a pick that became empty. A stopped am is no rebase: beside
+one, each gets its hint as anywhere else.
 
 A merge that stops at its conflicts, and a second merge or a pull that Git
 refuses while it stands, get the hint that names git dupe add <path>, git dupe
 merge --continue, and git dupe merge --abort, where Git's own message says only
-to fix the conflicts and commit; for a pull it comes in place of any other. A merge Git refuses before
-starting, over a local change or a commit it cannot find, leaves none in
-progress and gets none. A checkout -m given paths re-creates their conflicts
-and switches no branch: it gets no hint.
+to fix the conflicts and commit; for a pull it comes in place of any other
+except a stopped rebase. A commit, cherry-pick, revert, merge, or pull that
+exits 128 while unmerged entries stand in the private index, and no stopped
+rebase or in-progress merge, cherry-pick, or revert hint decides first, gets a
+hint naming git dupe add <path> and git dupe rm <path> for an ordinary
+filename, and git --literal-pathspecs dupe git add -- <path> or git
+--literal-pathspecs dupe rm -- <path> for a name starting with - or : or
+holding pathspec metacharacters. A merge Git refuses before starting, over a
+local change or a commit it cannot find, leaves none in progress and gets none.
+A checkout -m given paths re-creates their conflicts and switches no branch: it
+gets no hint.
 
 One hint answers no message of Git's: after a git dupe mv that moves a
 directory .gitdupe lists to a place nothing hides, it names git dupe hide of
 the new name and then git dupe unhide of the old, run from the root, which
 move the listing with it, or, where a name holds *, ?, or [, the edit of
-.gitdupe that does; where the project tracks a path under the new name, which
-git dupe hide refuses, it names the git dupe mv that moves it back.
+.gitdupe that does; where the project tracks a path under the old name or under
+the new name, which git dupe hide refuses, it names the git dupe mv that moves
+it back.
