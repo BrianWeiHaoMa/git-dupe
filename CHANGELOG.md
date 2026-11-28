@@ -8,6 +8,8 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-28
+
 ### Added
 
 - Releases now ship a static ARM64 Linux archive,
@@ -23,7 +25,6 @@ Every change a user of git-dupe would notice, newest first, in the form of
   `CYGWIN*`) now exits 1 before contacting the release server, naming the PowerShell
   `install.ps1` one-liner and `docs/install.md#on-windows` instead of saying no release
   is built for the machine.
-
 - The worktree hand-back hint after a `git dupe push` that exits 1 into another
   worktree's private repository now covers pushes with refspecs (`origin main`, `origin
   HEAD`, `-u origin HEAD`, `origin HEAD:main`, `origin topic:main`) and multi-ref or
@@ -33,9 +34,10 @@ Every change a user of git-dupe would notice, newest first, in the form of
   `git dupe clone` of an empty worktree private repository now guides pushing to a new
   branch and merging in that worktree (noting `--allow-unrelated-histories` if both
   worktrees committed) instead of `git dupe push -u origin HEAD`.
-- After a `git dupe push <remote>/<refspec>` that exits 128 where `<remote>` is a
-  configured private remote, `<remote>/<refspec>` is neither a configured remote nor an
-  existing local path, and push options are read plainly, git-dupe appends a hint naming
+- After a `git dupe push <remote>/<refspec>` given alone without `-d`/`--delete` that
+  exits 128 where `<remote>` is a configured private remote, `<remote>/<refspec>` is
+  neither a configured remote or remote group nor an existing local path, and push
+  options are read plainly, git-dupe appends a hint naming
   `git dupe push <remote> <refspec>` (preserving `--dry-run` when typed).
 - Private `commit`, `cherry-pick`, `revert`, `merge`, and `pull` commands exiting 128
   while unmerged entries stand in the private index (and no stopped rebase or
@@ -50,10 +52,11 @@ Every change a user of git-dupe would notice, newest first, in the form of
   old directory, the hint explains that hiding the new path could hide a publicly tracked
   file and offers moving the directory back instead of `git dupe hide -- <new>`.
 - `git dupe hide` and `git dupe add` now refuse (exit 128, changing nothing, still running
-  settle) any operand strictly below a directory holding a `.git` entry, naming that
-  outermost directory and distinguishing a public submodule checkout (which git-dupe does
-  not attach inside) and a publicly tracked path from an untracked nested repository;
-  hiding an untracked nested repository directory itself continues to work.
+  settle) any literal operand strictly below a directory holding a `.git` entry (without
+  traversing symbolic links), naming that outermost directory and distinguishing a public
+  submodule checkout (which git-dupe does not attach inside) and a publicly tracked path
+  from an untracked nested repository; hiding an untracked nested repository directory
+  itself continues to work.
 - `git dupe add` under the tracked-only options (`-u`/`--update`, `-p`/`--patch`,
   `-e`/`--edit`, `--refresh`, `--renormalize`) no longer hides an unhidden directory
   operand first, while keeping exclusions for publicly tracked files; `--chmod` still hides
@@ -64,22 +67,28 @@ Every change a user of git-dupe would notice, newest first, in the form of
 - `git dupe detach` without `--force`, when refusing over commits on no remote-tracking
   branch, now names stash entries (`git dupe stash pop`/`drop`), tags
   (`git dupe push <remote> <tag>~0:refs/heads/<name>` and `refs/tags/<tag>`), and detached
-  `HEAD` (`git dupe push <remote> HEAD:refs/heads/<name>`) alongside branches.
+  `HEAD` (`git dupe push <remote> HEAD:refs/heads/<name>`) alongside branches when a
+  private remote is configured (otherwise naming `git dupe stash drop` alongside adding a
+  remote).
 - Updated literal recipes across `git dupe help`, `git-dupe(1)`, `README.md`,
   `docs/questions.md`, `docs/use-cases.md`, and `docs/how-it-works.md`: recovery from
   plain `git clean -x` or an overwriting checkout now teaches `git dupe restore :/` (so it
-  works from any subdirectory as well as the root); linked-worktree hand-back uses full
-  `HEAD:refs/heads/<name>` with a fresh unused name per worktree; worktree teardown
+  works from any subdirectory as well as the root) and notes recovering private files
+  removed by plain `git stash -a` from the public stash; linked-worktree hand-back uses
+  full `HEAD:refs/heads/<name>` with a fresh unused name per worktree; worktree teardown
   repeats `git dupe stash pop --index` until `git dupe stash list` is empty (handling
   pop failures and staged-only stashes) and keeps `"under the hidden paths"` in step 1;
   hidden-directory rename notes checking `git ls-files -- <old>` first, using plain `mv`
   when nothing in the directory is privately tracked, and running `git dupe unhide` only
   after the move succeeds; both-tracked path release notes restoring the project's file
   with `git restore -- <path>` after `git dupe pull` on another machine; `docs/use-cases.md`
-  adds `git dupe config remote.pushDefault personal` for team agent kits and the
-  rerunnable `git dupe remote get-url origin || git dupe remote add origin <url>` idiom;
-  and `git dupe help clone` clarifies `"at or below it"` for where `clone`'s warning
-  withholds `restore` and offers `show HEAD:<path>`.
+  adds `git dupe config remote.pushDefault personal` and `git dupe config pull.rebase`
+  for team agent kits and the rerunnable
+  `git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin <url>`
+  idiom; and `git dupe help clone` restores the `"that differs"` qualification for
+  kept-path warnings, scopes `git dupe commit -- <path>` and `git dupe restore <path>` to
+  a differing file at a private file's path, and clarifies `"at or below it"` for where
+  `clone`'s warning withholds `restore` and offers `show HEAD:<file>`.
 
 ### Fixed
 
@@ -90,7 +99,9 @@ Every change a user of git-dupe would notice, newest first, in the form of
   holding a force-added public file or a submodule), so hidden paths under a directory
   ignored (or re-included with `!`) by a sparse-excluded `.gitignore` in cone or non-cone
   public sparse checkouts are spared without deleting unignored files or weakening
-  `settle`'s `--no-index` exposure check.
+  `settle`'s `--no-index` exposure check (a sparse-excluded `.gitignore` ignoring a
+  directory that also holds a publicly tracked file remains uncovered because those
+  ancestors keep `--no-index`).
 
 ## [0.5.0] - 2026-11-22
 
