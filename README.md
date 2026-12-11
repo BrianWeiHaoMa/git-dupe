@@ -115,4 +115,6 @@ More of what it does not do is under [Limits](docs/how-it-works.md#limits), and
 
 ## License
 
-MIT, in [`LICENSE`](LICENSE).
+MIT, in [`LICENSE`](LICENSE). The notices of the third-party code an executable is built
+with, the Rust standard library and, on Linux, musl, are in
+[`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES); every release archive holds both files.

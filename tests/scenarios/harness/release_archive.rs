@@ -6,7 +6,8 @@
 //! name. On Linux and macOS it is a tar of the executable, the manual page that build
 //! rendered, and the install note `INSTALL`; on Windows a zip of stored entries, which a
 //! check reads without an inflater, of the executable and `INSTALL-windows.txt`, no page
-//! though the build renders one (F10). It is made anew by every check command that needs
+//! though the build renders one (F10). Each also holds the license notices, `LICENSE` and
+//! `THIRD-PARTY-NOTICES` (P3). It is made anew by every check command that needs
 //! it and replaces whole the one an earlier command made, which holds the binary of an
 //! earlier source; a build that fails ends the command's archive checks instead. Needs
 //! `tar`, on Windows Windows's own. And the `PATH` of a run that installs from it, or uses
@@ -85,6 +86,18 @@ pub fn install_note() -> PathBuf {
 /// The Windows install note, packed as the repository holds it.
 pub fn windows_install_note() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("INSTALL-windows.txt")
+}
+
+/// The license notices every archive holds, as the repository holds them, each with its
+/// name under the leading directory: `.txt` on Windows, as its install note's, so that a
+/// double click opens it.
+fn license_notices() -> [(PathBuf, String); 2] {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let suffix = match word() {
+        "windows" => ".txt",
+        _ => "",
+    };
+    ["LICENSE", "THIRD-PARTY-NOTICES"].map(|name| (root.join(name), format!("{name}{suffix}")))
 }
 
 /// The command lines of an install note: each line marked `$ ` or `PS> `, taken as written.
@@ -186,7 +199,8 @@ fn packed_members(executable: &Path, page: &Path) -> Vec<(PathBuf, String, u32)>
         format!("git-dupe{EXE_SUFFIX}"),
         0o755,
     );
-    match word() {
+    let notices = license_notices().map(|(source, name)| (source, name, 0o644));
+    let mut members = match word() {
         "windows" => vec![
             executable,
             (
@@ -200,7 +214,9 @@ fn packed_members(executable: &Path, page: &Path) -> Vec<(PathBuf, String, u32)>
             (page.to_path_buf(), "git-dupe.1".to_owned(), 0o644),
             (install_note(), "INSTALL".to_owned(), 0o644),
         ],
-    }
+    };
+    members.extend(notices);
+    members
 }
 
 /// The tool that packs this platform's archive, with its format: entries stored, on

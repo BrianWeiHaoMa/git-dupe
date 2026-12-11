@@ -32,7 +32,11 @@ it has another name, read that name for `main` in them (`Set once`, below).
   `git-dupe-<version>/` that machine's executable and its install note: each tar
   `git-dupe`, the manual page, and [`INSTALL`](INSTALL), one text for Linux and macOS,
   and the zip `git-dupe.exe`, built with the C runtime linked in by `.cargo/config.toml`,
-  and [`INSTALL-windows.txt`](INSTALL-windows.txt), with no page. It is made only by the
+  and [`INSTALL-windows.txt`](INSTALL-windows.txt), with no page. Each also holds
+  [`LICENSE`](LICENSE) and [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), in the zip
+  as `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`; the second names the Rust release
+  `rust-toolchain.toml` pins, and a change of toolchain revisits its notices
+  (`release_archive`). It is made only by the
   scenarios of `release_archive`, which build it from the source into `target/release/`,
   on Linux `target/<arch>-unknown-linux-musl/release/`, and check what it holds, whether `cargo test --test scenarios release_archive` runs
   them or a wider check does, on a machine of its platform and architecture; it is never packed by

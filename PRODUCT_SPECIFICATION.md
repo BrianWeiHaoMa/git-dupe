@@ -314,6 +314,7 @@ Every guarantee below holds for all use inside the operating envelope.
 - **L4.** Which builds of the executable a release ships, how each is named, and on which machines the checks make them. `TECHNICAL_SPECIFICATION.md` decides. The constraint:
   - F1;
   - a release holds one archive per platform and architecture: a build for Linux, a build for macOS, and a `.zip` for Windows on x86-64 holding `git-dupe.exe` and an install note;
+  - every archive also holds git-dupe's license and the copyright and permission notices of the third-party code its executable is built with, as their licenses ask a copy to carry;
   - each is made and checked by the checks on a machine of its platform, Windows's on a Windows Server machine of the same architecture, every check of `Done when` running on Windows 11, and Linux's for 64-bit ARM on a continuous-integration runner of that architecture, the checks that runner runs being that build's acceptance while `Done when` runs on Linux on x86-64, and each is installed as the archive's install note says;
   - on Windows one pasted line, `irm <url of install.ps1> | iex`, also installs the executable into `~\.local\bin`, printing the line that puts that directory on `PATH` and changing no setting of the user's.
 

@@ -8,6 +8,13 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+### Added
+
+- Every release archive now holds `LICENSE` and `THIRD-PARTY-NOTICES` (`LICENSE.txt` and
+  `THIRD-PARTY-NOTICES.txt` in the Windows zip): git-dupe's license, and the copyright and
+  permission notices of the Rust standard library, the crates it builds from, and, in the
+  Linux builds, the musl C library.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added

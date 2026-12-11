@@ -1,10 +1,10 @@
 //! The release archive this check command made from a release build, named for the
 //! platform and the architecture of the machine that made it: exactly the release
-//! executable, on Linux and macOS the page that build rendered, and the platform's install
-//! note, under one directory, with its `.sha256` beside it; and the note followed, as
-//! written, into the scenario's own temporary home, where no directory it names exists
-//! yet, after which Git finds git-dupe, and on Linux and macOS `man` finds its page, there
-//! and nowhere else.
+//! executable, on Linux and macOS the page that build rendered, the platform's install
+//! note, and the license notices, under one directory, with its `.sha256` beside it; and
+//! the note followed, as written, into the scenario's own temporary home, where no
+//! directory it names exists yet, after which Git finds git-dupe, and on Linux and macOS
+//! `man` finds its page, there and nowhere else.
 
 use std::env::consts::EXE_SUFFIX;
 use std::ffi::OsString;
@@ -18,6 +18,11 @@ use crate::harness::{
     tested_executable, under_each_release, windows_install_note, windows_powershell, word,
     zip_members,
 };
+
+/// A file of the repository, where the archive's members that are not built come from.
+fn at_the_root(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
+}
 
 /// The directory every member lies in.
 fn leading_directory() -> String {
@@ -134,12 +139,12 @@ fn the_digest_beside_the_archive_names_it_by_its_bare_name() {
 }
 
 #[test]
-fn the_archive_holds_exactly_the_release_executable_its_page_and_the_install_note() {
+fn the_archive_holds_exactly_the_release_executable_its_page_the_install_note_and_the_notices() {
     let made = release_archive();
     let archive = fs::read(&made.path).unwrap();
     match word() {
-        "windows" => the_zip_holds_exactly_the_executable_and_the_note(&archive),
-        _ => the_tar_holds_exactly_the_three_members(&archive),
+        "windows" => the_zip_holds_exactly_the_executable_the_note_and_the_notices(&archive),
+        _ => the_tar_holds_exactly_the_five_members(&archive),
     }
 
     // The release profile's executable and the page the build script renders from the
@@ -160,6 +165,36 @@ fn the_archive_holds_exactly_the_release_executable_its_page_and_the_install_not
         fs::read(&made.page).unwrap(),
         fs::read(tested_page).unwrap()
     );
+}
+
+/// `THIRD-PARTY-NOTICES` describes the standard library, and the musl, of one Rust release:
+/// every release it names is the one `rust-toolchain.toml` pins, so that a change of
+/// toolchain revisits the notices in the same change.
+#[test]
+fn the_third_party_notices_name_the_pinned_rust_release() {
+    let pin = fs::read_to_string(at_the_root("rust-toolchain.toml")).unwrap();
+    let channel = pin
+        .lines()
+        .find(|line| line.trim_start().starts_with("channel"))
+        .and_then(|line| line.split('"').nth(1))
+        .expect("rust-toolchain.toml pins a channel");
+    let notices = fs::read_to_string(at_the_root("THIRD-PARTY-NOTICES")).unwrap();
+    let named: Vec<&str> = notices
+        .match_indices("Rust ")
+        .filter_map(|(at, word)| notices[at + word.len()..].split_whitespace().next())
+        .filter(|release| release.starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    assert!(
+        !named.is_empty(),
+        "THIRD-PARTY-NOTICES names no Rust release"
+    );
+    for release in named {
+        assert_eq!(
+            release.trim_end_matches(|c: char| !c.is_ascii_digit()),
+            channel,
+            "THIRD-PARTY-NOTICES names Rust {release}; rust-toolchain.toml pins {channel}"
+        );
+    }
 }
 
 /// Where the release's executable is built for a target of its own, on Linux the static
@@ -198,15 +233,21 @@ fn the_archive_and_the_scenarios_hold_the_release_target_s_static_build() {
     );
 }
 
-fn the_tar_holds_exactly_the_three_members(archive: &[u8]) {
+fn the_tar_holds_exactly_the_five_members(archive: &[u8]) {
     let made = release_archive();
     let leading = leading_directory();
     let mut members = members_of(archive);
     members.sort();
     let mut expected = [
-        ("git-dupe", 0o755, &made.executable),
-        ("git-dupe.1", 0o644, &made.page),
-        ("INSTALL", 0o644, &install_note()),
+        ("git-dupe", 0o755, made.executable.clone()),
+        ("git-dupe.1", 0o644, made.page.clone()),
+        ("INSTALL", 0o644, install_note()),
+        ("LICENSE", 0o644, at_the_root("LICENSE")),
+        (
+            "THIRD-PARTY-NOTICES",
+            0o644,
+            at_the_root("THIRD-PARTY-NOTICES"),
+        ),
     ]
     .map(|(name, mode, source)| Member {
         name: format!("{leading}/{name}"),
@@ -232,11 +273,11 @@ fn the_tar_holds_exactly_the_three_members(archive: &[u8]) {
     }
 }
 
-/// Exactly two stored entries, no directory entry and no page (P3, F10), and the executable
+/// Exactly four stored entries, no directory entry and no page (P3, F10), and the executable
 /// the static C runtime reached: its bytes are read, never the configuration, because a
 /// `RUSTFLAGS` of the caller's replaces the configuration's, and a dynamic build runs here
 /// and fails on a machine without the runtime (S25).
-fn the_zip_holds_exactly_the_executable_and_the_note(archive: &[u8]) {
+fn the_zip_holds_exactly_the_executable_the_note_and_the_notices(archive: &[u8]) {
     let made = release_archive();
     let leading = leading_directory();
     let mut members = zip_members(archive);
@@ -245,21 +286,37 @@ fn the_zip_holds_exactly_the_executable_and_the_note(archive: &[u8]) {
         .iter()
         .map(|member| (member.name.as_str(), member.method))
         .collect();
+    let mut expected = [
+        ("git-dupe.exe", made.executable.clone()),
+        ("INSTALL-windows.txt", windows_install_note()),
+        ("LICENSE.txt", at_the_root("LICENSE")),
+        (
+            "THIRD-PARTY-NOTICES.txt",
+            at_the_root("THIRD-PARTY-NOTICES"),
+        ),
+    ]
+    .map(|(name, source)| (format!("{leading}/{name}"), source));
+    expected.sort();
+    let expected_listed: Vec<(&str, u16)> = expected
+        .iter()
+        .map(|(name, _)| (name.as_str(), 0))
+        .collect();
+    assert_eq!(listed, expected_listed);
+    for (member, (name, source)) in members.iter().zip(&expected) {
+        assert!(
+            member.content == fs::read(source).unwrap(),
+            "{name} is not the bytes of its source"
+        );
+    }
     let executable = format!("{leading}/git-dupe.exe");
-    let note = format!("{leading}/INSTALL-windows.txt");
-    assert_eq!(listed, [(&*note, 0), (&*executable, 0)]);
-    assert!(
-        members[0].content == fs::read(windows_install_note()).unwrap(),
-        "the note is not the bytes of its source"
-    );
-    assert!(
-        members[1].content == fs::read(&made.executable).unwrap(),
-        "the executable is not the bytes of the release build"
-    );
+    let packed = members
+        .iter()
+        .find(|member| member.name == executable)
+        .unwrap();
     for runtime in ["VCRUNTIME140", "api-ms-win-crt", "MSVCP"] {
         let needle = runtime.as_bytes();
         assert!(
-            !members[1]
+            !packed
                 .content
                 .windows(needle.len())
                 .any(|bytes| bytes.eq_ignore_ascii_case(needle)),
