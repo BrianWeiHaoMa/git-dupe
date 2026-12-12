@@ -8,6 +8,8 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-12
+
 ### Added
 
 - Every release archive now holds `LICENSE` and `THIRD-PARTY-NOTICES` (`LICENSE.txt` and
