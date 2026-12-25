@@ -14,7 +14,7 @@ use super::fresh::FreshDirectory;
 use super::output::{End, Output, holds, names};
 use super::platform::as_git_spells;
 use super::scenario::{Git, Scenario};
-use super::trace::{run_traced, run_words};
+use super::trace::{command_word, run_traced, run_words};
 use super::tree::Tree;
 
 /// The commands the hint after an add of a path the private repository ignores names.
@@ -227,9 +227,9 @@ pub fn asked_around(
     let runs = runs.own();
     let questions: Vec<&[&str]> = before.iter().chain(after).copied().collect();
     let mut commands = vec![&b"rev-parse"[..], b"config"];
-    commands.extend(before.iter().map(|question| question[0].as_bytes()));
+    commands.extend(before.iter().map(|question| command_word(question)));
     commands.push(words[0].as_bytes());
-    commands.extend(after.iter().map(|question| question[0].as_bytes()));
+    commands.extend(after.iter().map(|question| command_word(question)));
     commands.extend([&b"ls-files"[..], b"ls-files", b"check-ignore"]);
     assert_eq!(runs.commands(), commands, "{words:?}");
     for (at, question) in questions.iter().enumerate() {

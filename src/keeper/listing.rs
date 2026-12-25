@@ -148,9 +148,7 @@ fn under(
 /// command line is `TooLong`, naming how many paths it carried (G23).
 pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(
-        public_listing(&[], query, pathspec::top_literal_icase)
-            .prefixed(NO_SPARSE_ADVICE)
-            .in_the_users_index(),
+        public_listing(&[], query, pathspec::top_literal_icase).in_the_users_index(),
         Some(query.len()),
     )
 }
@@ -171,15 +169,21 @@ fn public_listing<'r>(
         .chain(["-z", "--full-name", "--"])
         .map(Word::from)
         .chain(query.iter().map(|path| Word::naming(pathspec(path), path)));
-    Run::public(words).own_paths().capture_output()
+    listing_run(words)
 }
 
-/// The same `ls-files` of the whole index, which expands a sparse one whatever the query.
+/// The same `ls-files` of the whole index.
 fn whole_listing<'r>(extra: &[&'static str]) -> Run<'r> {
     let words = ["ls-files"]
         .into_iter()
         .chain(extra.iter().copied())
         .chain(["-z", "--full-name"]);
+    listing_run(words)
+}
+
+/// A public listing's run of `words`, its answer captured. Git expands a sparse index for
+/// one under a few paths too, so that every one carries the setting.
+fn listing_run<'r>(words: impl IntoIterator<Item = impl Into<Word>>) -> Run<'r> {
     Run::public(words)
         .prefixed(NO_SPARSE_ADVICE)
         .own_paths()

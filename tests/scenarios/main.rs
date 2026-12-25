@@ -139,6 +139,7 @@ mod rename_recipe;
 mod scale;
 mod settle;
 mod settle_failures;
+mod sparse_index;
 mod stash;
 mod status;
 mod status_run;

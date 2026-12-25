@@ -38,6 +38,7 @@ use super::executable::write_stand_in_git;
 use super::platform::{HeldProcess, ended, process_held};
 use super::running::parent_name;
 use super::scenario::Scenario;
+use super::trace::PUBLIC_LISTING;
 
 /// How long the harness waits between two readings of a log.
 const READING: Duration = Duration::from_millis(2);
@@ -281,12 +282,17 @@ pub(super) enum Event {
 
 impl Event {
     /// Whether this is the start of an `ls-files` against the private repository, where
-    /// `private`, or against the public one.
+    /// `private`, or of the public one under paths, `PUBLIC_LISTING`.
     pub(super) fn listing(&self, private: bool) -> bool {
+        let opening = if private {
+            "ls-files ".to_owned()
+        } else {
+            PUBLIC_LISTING.join(" ")
+        };
         matches!(
             self,
             Event::Started { private: scope, words, .. }
-                if *scope == private && words.starts_with("ls-files ")
+                if *scope == private && words.starts_with(&opening)
         )
     }
 

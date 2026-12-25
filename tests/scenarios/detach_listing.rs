@@ -5,12 +5,9 @@
 use std::fs;
 
 use crate::harness::{
-    End, ForwardEffect, SIGTERM, Tree, Worktree, daily_warnings, detached, holds, lived_in,
-    now_visible, signalled_git, unchanged, under_each_release, warnings, write,
+    End, ForwardEffect, PUBLIC_LISTING, SIGTERM, Tree, Worktree, daily_warnings, detached, holds,
+    lived_in, now_visible, signalled_git, unchanged, under_each_release, warnings, write,
 };
-
-/// The public listing's words, up to its paths; the private listing has no `--`.
-const PUBLIC_LISTING: [&str; 4] = ["ls-files", "-z", "--full-name", "--"];
 
 #[test]
 fn a_listing_killed_by_a_signal_leaves_the_rules_and_the_repository_and_force_completes_it() {
@@ -70,7 +67,7 @@ fn another_worktree_hides_a_path_while_the_listing_runs_and_detach_reads_the_fil
             "listing-control",
             &["detach", "--force"],
             false,
-            &PUBLIC_LISTING,
+            PUBLIC_LISTING,
             ForwardEffect::Pause,
         );
         let mut detaching = forwarded.start(&linked.root);

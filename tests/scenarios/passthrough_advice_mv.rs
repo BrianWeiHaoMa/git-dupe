@@ -15,8 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{
-    End, Output, Scenario, asked_after, dupe_succeeds, hinted, name_accepted, private_add,
-    private_alias, private_commit, under_each_release, unhinted, write,
+    End, Output, PUBLIC_LISTING, Scenario, asked_after, dupe_succeeds, hinted, name_accepted,
+    private_add, private_alias, private_commit, under_each_release, unhinted, write,
 };
 
 /// The attached workspace `name` whose `.gitdupe` lists `notes`, holding a committed `notes/saved.md`
@@ -336,20 +336,14 @@ fn the_list_costs_no_git_run_while_gitdupe_stands_on_disk() {
         let root = fixture(s, "workspace-7");
         // The list costs none; both the old and the new places are asked of the public index
         // in one `ls-files` run (G22).
-        let listing: &[&str] = &[
-            "ls-files",
-            "-z",
-            "--full-name",
-            "--",
-            ":(top,literal)notes",
-            ":(top,literal)journal",
-        ];
+        let places = [":(top,literal)notes", ":(top,literal)journal"];
+        let listing = [PUBLIC_LISTING, &places].concat();
         asked_after(
             s,
             &root,
             &["mv", "notes", "journal"],
             End::Code(0),
-            &[listing],
+            &[&listing],
         );
     });
 }

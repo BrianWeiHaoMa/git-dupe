@@ -5,11 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::harness::{
-    End, ForwardEffect, Output, Point, Scenario, Tree, Worktree, holds, mode_is, set_mode,
-    under_each_release, write,
+    End, ForwardEffect, Output, PUBLIC_LISTING, Point, Scenario, Tree, Worktree, holds, mode_is,
+    set_mode, under_each_release, write,
 };
 
-const PUBLIC_LISTING: &[&str] = &["ls-files", "-z", "--full-name", "--"];
 const PRIVATE_LISTING: &[&str] = &["ls-files", "-z", "--full-name"];
 const QUESTION: &[&str] = &["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"];
 

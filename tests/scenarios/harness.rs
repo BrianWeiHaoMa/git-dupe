@@ -104,7 +104,7 @@ pub use signalled_git::{SIGTERM, signalled_git};
 pub use stash::{refused_stash_untracked, stash_refusal_first, stash_untracked_line};
 pub use static_linking::{RunTimeNeeds, run_time_needs};
 pub use sweep::{GITDUPE, Killed, Sweep, Version, copied, files, lived_in, outside};
-pub use trace::{Runs, run_traced, run_words};
+pub use trace::{PUBLIC_LISTING, Runs, run_traced, run_words};
 pub use tree::{Tree, changed_since, unchanged};
 pub use worktrees::{
     Worktree, common_private_url, linked_on_branch, worktree_clone, worktree_dupe,

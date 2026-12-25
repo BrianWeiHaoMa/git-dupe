@@ -71,6 +71,18 @@ impl Runs {
     }
 }
 
+/// The words of git-dupe's question which paths the project's Git tracks, up to the paths
+/// it is asked under; the setting before the command word keeps Git's advice on expanding a
+/// sparse index off a question's standard error (`Composition/Runner`).
+pub const PUBLIC_LISTING: &[&str] = &[
+    "-c",
+    "advice.sparseIndexExpanded=false",
+    "ls-files",
+    "-z",
+    "--full-name",
+    "--",
+];
+
 /// `words` as `Runs::words` gives one run's, each word its bytes: the run a scenario
 /// expects.
 pub fn run_words(words: &[&str]) -> Vec<Vec<u8>> {
@@ -106,10 +118,10 @@ fn holds(text: &[u8], part: &[u8]) -> bool {
 
 /// The first word that is no global option, skipping the value of `-c`, `-C`, and
 /// `--config-env`.
-fn command_word(words: &[Vec<u8>]) -> &[u8] {
-    let mut words = words.iter();
+pub(super) fn command_word<W: AsRef<[u8]>>(words: &[W]) -> &[u8] {
+    let mut words = words.iter().map(AsRef::as_ref);
     while let Some(word) = words.next() {
-        match word.as_slice() {
+        match word {
             b"-c" | b"-C" | b"--config-env" => {
                 words.next();
             }

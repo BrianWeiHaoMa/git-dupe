@@ -5,8 +5,9 @@ use std::ffi::OsStr;
 use std::fs;
 
 use crate::harness::{
-    End, ForwardEffect, Output, Point, Scenario, Tree, Worktree, command_line_limit, holds, names,
-    now_visible, records, set_mode, unchanged, under_each_release, warnings, write,
+    End, ForwardEffect, Output, PUBLIC_LISTING, Point, Scenario, Tree, Worktree,
+    command_line_limit, holds, names, now_visible, records, set_mode, unchanged,
+    under_each_release, warnings, write,
 };
 
 struct Attached {
@@ -244,7 +245,7 @@ fn foreign_detach_with_a_failed_public_listing_names_no_path_as_hidden_elsewhere
                 &format!("listing-control-{status}"),
                 &["detach", "--force"],
                 false,
-                &["ls-files", "-z", "--full-name", "--"],
+                PUBLIC_LISTING,
                 ForwardEffect::Exit(status),
             );
             let output = forwarded.run(&wt.root);

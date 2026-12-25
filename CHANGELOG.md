@@ -20,6 +20,10 @@ Every change a user of git-dupe would notice, newest first, in the form of
 - `git dupe detach` now asks what the project's Git tracks before it deletes the exclude
   rules, so that a `detach` stopped there leaves the rules and the private repository as
   they were, where it used to leave private files visible to `git add -A`.
+- In a project with a sparse index (`git sparse-checkout set --sparse-index`), what
+  git-dupe asks of the project's index no longer prints Git's advice, from Git 2.46.0 on,
+  to clean the sparse checkout, which nearly every `git dupe` command printed once or
+  twice. Followed, that advice can delete private files outside the sparse checkout.
 
 ## [0.6.1] - 2026-12-12
 
