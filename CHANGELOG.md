@@ -8,6 +8,8 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Fixed
 
 - A command whose own work is done no longer exits 128 because the hidden paths do not
