@@ -6,6 +6,7 @@ mod advice;
 mod aliases;
 mod attached;
 mod clean;
+mod clean_past;
 mod concurrent;
 mod detach;
 mod documents;
@@ -51,6 +52,7 @@ pub use attached::{
     region_in, region_rules, staged_gitdupe,
 };
 pub use clean::{EVERY_KIND_SPARED, Twin, hidden_path_of_every_kind};
+pub use clean_past::{Bulk, FewAndPast};
 pub use concurrent::{started_together, warnings_beside_another};
 pub use detach::{
     after_git, daily_warnings, detached, now_visible, stale_file_timestamp, stale_timestamp,
@@ -79,8 +81,8 @@ pub use output::{
 pub use platform::{
     MACHINES_WITHOUT_AN_ARCHIVE, architecture, as_git_spells, as_git_spells_bytes,
     backslash_separates, canonical, command_line_limit, commondir_read_through_a_link,
-    held_from_deletion, identity, permissions, release_target, second_filesystems, sleeping,
-    symlink, word,
+    held_from_deletion, identity, permissions, release_target, remove_link, second_filesystems,
+    sleeping, symlink, word,
 };
 pub use public::{
     EVERY_OBJECT, held_publicly, leaving_public_git, privately_tracked, public_git, public_status,

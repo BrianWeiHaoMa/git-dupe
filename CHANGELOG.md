@@ -15,12 +15,18 @@ Every change a user of git-dupe would notice, newest first, in the form of
   thousands of privately tracked files (a few hundred on Windows): `unhide`, `hide`,
   `commit`, `log`, `diff`, `push`, `mv`, `restore`, `rm`, `add <file>`, `init`,
   `git dupe git …` and the rest end with their own status and warnings, `clone` writes
-  its files, and `detach` completes. `status` and `clean` give Git a list of their own,
-  and still refuse one that does not fit.
+  its files, and `detach` completes. `status` gives Git a list of its own, and still
+  refuses one that does not fit.
 - `git dupe add .`, `git dupe add -A`, and `git dupe add <dir>` stage what they should
   when their paths do not fit on one Git command line, where they used to refuse, exit
   128: Git then reads the list from standard input. `git dupe add -p` and
   `git dupe add -e`, which use the terminal or the editor, still refuse such a list.
+- `git dupe clean` no longer refuses, exit 128, after such an `unhide`: where one exclude
+  pattern for each hidden path does not fit on one command line, it spares a directory
+  that holds nothing but hidden paths by one pattern, and deletes and prints what it would
+  with one for each. It still refuses with `-X`, with a pathspec, and where the shorter
+  list does not fit either, as when the directory that holds thousands of hidden paths
+  also holds a file that is not hidden, a `.gitignore`, or a nested repository.
 - `git dupe detach` now asks what the project's Git tracks before it deletes the exclude
   rules, so that a `detach` stopped there leaves the rules and the private repository as
   they were, where it used to leave private files visible to `git add -A`.

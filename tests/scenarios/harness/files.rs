@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::platform;
@@ -134,9 +134,11 @@ pub fn text(path: &Path) -> &str {
 /// An NTFS junction at `at` to the absolute directory `target`, which `cmd` alone makes:
 /// `symlink` makes a symbolic link, and the two differ to Git (S24).
 pub fn junction(target: &Path, at: &Path) {
+    // `cmd` reads what follows a `/` as an option, so each separator is written as `\`.
+    let [at, target] = [at, target].map(|path| path.components().collect::<PathBuf>());
     let made = Command::new("cmd")
         .args(["/c", "mklink", "/J"])
-        .args([at, target])
+        .args([&at, &target])
         .output()
         .unwrap_or_else(|cause| panic!("cmd: {cause}"));
     assert!(made.status.success(), "mklink /J: {made:?}");

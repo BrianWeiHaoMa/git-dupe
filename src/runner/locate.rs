@@ -28,6 +28,7 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{Against, End, Failure, Run};
@@ -298,6 +299,36 @@ pub fn directory_at(root: &Path, path: &[u8]) -> bool {
 /// not Git would open it, a submodule's checkout among them (`Holds/G12`, `Holds/G16`).
 pub fn nested_repository_at(root: &Path, path: &[u8]) -> bool {
     directory_at(root, path) && lstat(root, &[path, b"/.git"].concat()).is_some()
+}
+
+/// Whether an entry `name` stands in what is at the root-relative `path`, or may: only an
+/// `lstat` that finds nothing there says that none does. A directory that can be listed but
+/// not searched answers for no name in it, though the probes above read that as nothing; and
+/// a symbolic link at `path` is looked through, because on Windows it may be a junction,
+/// which Git walks (S24, `Holds/G16`).
+pub fn may_hold(root: &Path, path: &[u8], name: &[u8]) -> bool {
+    let nothing = |entry: PathBuf| {
+        fs::symlink_metadata(entry).is_err_and(|cause| {
+            matches!(
+                cause.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            )
+        })
+    };
+    !bytes::under(root, &[path, b"/", name].concat()).is_some_and(nothing)
+}
+
+/// The names in the directory at the root-relative `path`, the root at no bytes; none where
+/// `lstat` finds no directory there, a symbolic link to one included, or where it cannot be
+/// read whole (`Holds/G16`).
+pub fn names_in(root: &Path, path: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if !directory_at(root, path) {
+        return None;
+    }
+    fs::read_dir(bytes::under(root, path)?)
+        .ok()?
+        .map(|entry| Some(bytes::of(&entry.ok()?.file_name()).to_vec()))
+        .collect()
 }
 
 /// What `lstat` finds at the root-relative `path`; bytes that are no name stand nowhere, so

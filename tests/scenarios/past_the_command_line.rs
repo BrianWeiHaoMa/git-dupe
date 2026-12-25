@@ -8,9 +8,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::harness::{
-    End, Git, Output, Scenario, Tree, changed_since, committing, detached, long_named, now_visible,
-    past_one_command_line, private_head, privately_staged, privately_tracked, region_rules,
-    run_traced, text, under_each_release, warnings, write,
+    End, Git, Output, Scenario, Tree, changed_since, committing, detached, holds, long_named,
+    now_visible, past_one_command_line, private_head, privately_staged, privately_tracked,
+    region_rules, run_traced, text, under_each_release, warnings, write,
 };
 
 /// How many files are a few: each step of the walk has one of its own.
@@ -18,7 +18,7 @@ const FEW: usize = 6;
 
 /// A workspace whose `notes/` was made private while it held `files`, committed there. The
 /// project tracks the first of them too (G8), and beside `notes` two paths whose names
-/// begin as it does, `notes-old/shared.md` and `notesX`.
+/// begin as it does, `notes-old/shared.md` and `notesX`; `loose.md` is untracked.
 struct Notes {
     root: PathBuf,
     files: Vec<String>,
@@ -46,6 +46,7 @@ fn notes(s: &Scenario, name: &str, count: usize) -> Notes {
         .from(&root)
         .succeeds();
     s.commit_public(&root);
+    write(&root, "loose.md", b"untracked\n");
     let remote = s.dir().join(format!("{name}-private.git"));
     s.bare_repository(&remote);
     s.git(["dupe", "remote", "add", "origin", text(&remote)])
@@ -139,6 +140,14 @@ fn walk(s: &Scenario, notes: &Notes) -> Vec<Said> {
         "{unhidden:?}"
     );
     assert_eq!(region_rules(root), a_rule_each(files));
+
+    for words in [&["clean", "-n"][..], &["clean", "-n", "-x"]] {
+        let named = dupe(words).stdout;
+        assert!(holds(&named, b"loose.md"), "{words:?}: {named:?}");
+        for hidden in [&b"notes/"[..], b".gitdupe"] {
+            assert!(!holds(&named, hidden), "{words:?}: {named:?}");
+        }
+    }
 
     assert_eq!(dupe(&["log", "-1", "--format=%s"]).stdout, b"notes\n");
     write(root, &files[1], b"edited\n");

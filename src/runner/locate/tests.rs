@@ -164,10 +164,27 @@ fn the_private_directory_is_dupe_in_the_git_directory() {
 }
 
 /// A fresh root holding a file, a directory, a symbolic link to the directory, and a
-/// dangling one, and nothing at `nothing`.
-fn standing(name: &str) -> PathBuf {
+/// dangling one, and nothing at `nothing`; removed when dropped.
+struct Standing(PathBuf);
+
+impl std::ops::Deref for Standing {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Standing {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn standing(name: &str) -> Standing {
     let root = env::temp_dir().join(format!("git-dupe-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
+    let root = Standing(root);
     fs::create_dir_all(root.join("directory")).unwrap();
     fs::write(root.join("file"), b"").unwrap();
     symlink("directory", root.join("link")).unwrap();
@@ -184,7 +201,6 @@ fn present_is_whatever_lstat_finds_a_dangling_link_included() {
     for path in [&b"nothing"[..], b"file/below"] {
         assert!(!present(&root, path), "{}", path.escape_ascii());
     }
-    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -194,7 +210,6 @@ fn a_directory_by_lstat_is_never_a_link_to_one() {
     for path in [&b"file"[..], b"link", b"dangling", b"nothing"] {
         assert!(!directory_at(&root, path), "{}", path.escape_ascii());
     }
-    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -223,7 +238,49 @@ fn a_nested_repository_is_a_directory_holding_a_git_entry_of_any_kind() {
             path.escape_ascii()
         );
     }
-    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn an_entry_may_stand_unless_lstat_finds_nothing_there() {
+    let root = standing("may-hold");
+    fs::write(root.join("directory/file"), b"").unwrap();
+    symlink("nowhere", root.join("directory/dangling")).unwrap();
+    for name in [&b"file"[..], b"dangling"] {
+        // Through a link to the directory too.
+        for path in [&b"directory"[..], b"link"] {
+            assert!(may_hold(&root, path, name), "{}", name.escape_ascii());
+        }
+    }
+    for path in [&b"directory"[..], b"link", b"dangling", b"file", b"nothing"] {
+        assert!(
+            !may_hold(&root, path, b"nothing"),
+            "{}",
+            path.escape_ascii()
+        );
+    }
+    // Bytes that are no name here stand nowhere, but `lstat` was not asked.
+    assert_eq!(
+        may_hold(&root, b"directory", b"\xff"),
+        !names_every_byte_string()
+    );
+}
+
+#[test]
+fn the_names_in_a_directory_are_read_and_never_through_a_link_to_one() {
+    let root = standing("names-in");
+    assert_eq!(names_in(&root, b"directory"), Some(Vec::new()));
+    fs::write(root.join("directory/file"), b"").unwrap();
+    fs::create_dir(root.join("directory/.below")).unwrap();
+    symlink("nowhere", root.join("directory/dangling")).unwrap();
+    let mut names = names_in(&root, b"directory").expect("a directory");
+    names.sort();
+    assert_eq!(names, [&b".below"[..], b"dangling", b"file"]);
+    let mut names = names_in(&root, b"").expect("the root");
+    names.sort();
+    assert_eq!(names, [&b"dangling"[..], b"directory", b"file", b"link"]);
+    for path in [&b"link"[..], b"dangling", b"file", b"nothing"] {
+        assert_eq!(names_in(&root, path), None, "{}", path.escape_ascii());
+    }
 }
 
 #[test]
@@ -265,7 +322,6 @@ fn lstat_finds_nothing_at_bytes_that_are_no_name() {
         assert!(directory_at(&root, b"\xff"));
         assert!(nested_repository_at(&root, b"\xff"));
     }
-    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

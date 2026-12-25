@@ -1,5 +1,7 @@
 //! `clean`'s refusals and patterns, decided over paths and listings written here.
 
+mod wholly_spared;
+
 use super::*;
 
 /// A stand-in for the region rule: `/` before the path, `\` before a space. The rule

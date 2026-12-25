@@ -17,7 +17,7 @@
 //! - Git adds no pathspec of git-dupe's to the run: a pathspec makes `clean` delete
 //!   untracked directories without `-d` (S4). Everything is said through `-e`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path;
 
 use super::operand;
@@ -164,6 +164,93 @@ pub fn spared(region: &[Vec<u8>], nested: &BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {
         }
     }
     spared
+}
+
+/// The wholly spared directories: each ancestor below the root of a spared path that holds
+/// at least one entry, and none but spared paths and wholly spared directories, compared by
+/// their bytes. One pattern for such a directory, `spared` given these in place of the
+/// nested repositories, says what the patterns of everything below it say, for a run whose
+/// patterns do not fit on one command line (G23, `Holds/G16`).
+///
+/// `names` gives the names in the directory at a path, the root at no bytes, and none where
+/// no directory stands or it cannot be read; `may_hold` says whether an entry of a name
+/// stands in what is at a path, or may. Only the root and the ancestors are read, each once:
+/// what stands at a spared path is not, and an entry that is neither has something in it to
+/// clean, or is empty and so an entry to clean itself.
+///
+/// Two things keep a directory, and with it each above it, from being wholly spared here:
+///
+/// - Git does not enter an excluded directory, and so prints nothing of what it meets in
+///   one: that it skips a repository, and that it cannot read a `.gitignore`. So one that may
+///   hold a `.gitignore` is not, nor one with a spared path in it that may hold a `.git`
+///   entry.
+/// - Under `core.ignoreCase` Git matches a pattern in every spelling of its ASCII letters, so
+///   that on a case-sensitive volume the pattern of `notes` would spare everything in `Notes`.
+///   So one beside an entry spelled as it but for case is not, nor is any directory below it.
+pub fn wholly_spared(
+    spared: &[Vec<u8>],
+    names: impl Fn(&[u8]) -> Option<Vec<Vec<u8>>>,
+    may_hold: impl Fn(&[u8], &[u8]) -> bool,
+) -> BTreeSet<Vec<u8>> {
+    let paths: BTreeSet<&[u8]> = spared.iter().map(Vec::as_slice).collect();
+    let directories = ancestors(spared);
+    let read: BTreeMap<&[u8], Vec<Vec<u8>>> = [&b""[..]]
+        .into_iter()
+        .chain(directories.iter().map(Vec::as_slice))
+        .filter_map(|directory| Some((directory, names(directory)?)))
+        .collect();
+    let alone = without_a_twin(&directories, &read);
+    let mut whole = BTreeSet::new();
+    // Byte order puts each directory before every path below it: in reverse, the
+    // directories in one are decided before it.
+    for directory in directories.iter().rev() {
+        let held = |name: &Vec<u8>| {
+            let entry = [directory, &b"/"[..], name].concat();
+            whole.contains(&entry) || (paths.contains(&entry[..]) && !may_hold(&entry, b".git"))
+        };
+        let entries = read.get(&directory[..]);
+        let wholly = alone.contains(&directory[..])
+            && !may_hold(directory, b".gitignore")
+            && entries.is_some_and(|names| !names.is_empty() && names.iter().all(held));
+        if wholly {
+            whole.insert(directory.clone());
+        }
+    }
+    whole
+}
+
+/// Those of `directories` that no entry stands beside spelled as they are but for the case
+/// of ASCII letters, and none beside any directory above them, by `read`, the names in each
+/// directory; one whose neighbors could not be read is not among them.
+fn without_a_twin<'d>(
+    directories: &'d BTreeSet<Vec<u8>>,
+    read: &BTreeMap<&[u8], Vec<Vec<u8>>>,
+) -> BTreeSet<&'d [u8]> {
+    let mut spellings = BTreeMap::new();
+    for (above, names) in read {
+        for name in names {
+            *spellings
+                .entry((*above, name.to_ascii_lowercase()))
+                .or_insert(0) += 1;
+        }
+    }
+    let mut alone = BTreeSet::new();
+    // In byte order each directory comes after those above it.
+    for directory in directories {
+        let at = directory.iter().rposition(|&byte| byte == b'/');
+        let (above, name) = match at {
+            Some(at) => (&directory[..at], &directory[at + 1..]),
+            None => (&b""[..], &directory[..]),
+        };
+        let spelled = spellings.get(&(above, name.to_ascii_lowercase()));
+        if read.contains_key(above)
+            && spelled.is_none_or(|&count: &usize| count == 1)
+            && (above.is_empty() || alone.contains(above))
+        {
+            alone.insert(&directory[..]);
+        }
+    }
+    alone
 }
 
 /// Every proper ancestor below the root of each spared path, each once: what the `-X`

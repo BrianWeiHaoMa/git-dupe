@@ -32,7 +32,8 @@
 //!   user's index (so sparse-excluded `.gitignore` files apply) and `--no-index` for
 //!   ancestors at or above one (which indexed `check-ignore` skips) — any failure of
 //!   which ends the command before `clean` runs; then the run.
-//!   No Git run is made per path, and the only per-path work here is `lstat` (R4, G22).
+//!   No Git run is made per path, and the only per-path work here is `lstat` (R4, G22);
+//!   the run is `sparing`'s, which reads directories where its patterns do not fit.
 //! - The listing reads the index the `clean` run reads, from the same directory: a hook's
 //!   temporary index when `GIT_INDEX_FILE` names one (S9), else the public index. Which
 //!   directory holding a `.git` entry Git takes whole, which directory at a hidden path
@@ -42,6 +43,8 @@
 //!   where it reads ignore rules under `core.ignoreCase` (S18), and on Windows it enters
 //!   a junction (S24); every comparison of what it names stays one of bytes.
 
+mod sparing;
+
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
@@ -49,13 +52,12 @@ use std::path::Path;
 
 use super::lines;
 use super::outcome::{self, Outcome};
-use super::table::{Entry, Read, Value};
+use super::table::{self, Entry, Read, Value};
 use crate::bytes;
 use crate::guards::clean::{self as patterns, Arrangement};
 use crate::guards::operand;
 use crate::keeper;
 use crate::runner::locate::{Workspace, directory_at, nested_repository_at};
-use crate::runner::{Failure, Run, Word};
 
 const DIRECTORIES: Entry = Entry::short(b'd', Value::None);
 
@@ -135,7 +137,7 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     // After the refusals, which hold in every form: Git refuses these words before it
     // deletes anything, and a pattern of git-dupe's after them would be their value.
     if read.lacking_a_value() == Some(&EXCLUDE) {
-        return run(words.iter().map(Word::from).collect(), 0);
+        return sparing::run_as_typed(words);
     }
     let nested = patterns::nested(&holding_git, &tracked);
     let spared = patterns::spared(region, &nested);
@@ -157,14 +159,7 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     } else {
         Arrangement::Excluded
     };
-    let added = patterns::patterns(&spared, &arrangement, keeper::rule);
-
-    // Before the `--` that ended the reading, else after every word.
-    let at = read.end_of_options().unwrap_or(words.len());
-    run(
-        with_patterns(words, at, added),
-        spared.len() + ignored_ancestors.len(),
-    )
+    sparing::run(root, read, words, &spared, &arrangement)
 }
 
 /// The askable ancestors of `spared` that public Git ignores under `-X` (`Holds/G16`).
@@ -202,20 +197,6 @@ fn ignored_ancestors(
     let mut ignored = keeper::publicly_ignored_in_the_users_index(workspace, &without_tracked)?;
     ignored.extend(keeper::publicly_ignored(workspace, &with_tracked)?);
     Ok(ignored)
-}
-
-/// `words` with an `-e` and a pattern, each naming the path its rule is written from, for
-/// each of `added`, at `at`.
-fn with_patterns(words: &[Vec<u8>], at: usize, added: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<Word> {
-    let options = added
-        .into_iter()
-        .flat_map(|(pattern, path)| [Word::from("-e"), Word::naming(pattern, &path)]);
-    words[..at]
-        .iter()
-        .map(Word::from)
-        .chain(options)
-        .chain(words[at..].iter().map(Word::from))
-        .collect()
 }
 
 /// The refusal while `.gitdupe` cannot be read, naming it and `cause` (F5, G16).
@@ -267,17 +248,6 @@ fn over_a_loose_directory(
         way_out,
     ]
     .concat()
-}
-
-/// The one public `git clean` with `words`, whose `-e` patterns were written for
-/// `carried` paths: the count a refusal names when the words do not fit (G23).
-fn run(words: Vec<Word>, carried: usize) -> Outcome {
-    let words = [Word::from("clean")].into_iter().chain(words);
-    match Run::public(words).users_command().start() {
-        Ok(finished) => Outcome::Git(finished.end),
-        Err(Failure::TooLong) => outcome::list_too_long(carried),
-        Err(failure) => outcome::not_started(failure),
-    }
 }
 
 /// The ancestor directories of the region paths that hold a `.git` entry, by `lstat`,
@@ -364,7 +334,7 @@ fn askable(root: &Path, ancestors: &BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::front::table::{self, Reading};
+    use crate::front::table::Reading;
 
     fn read(words: &[&str]) -> Read<'static> {
         let words: &'static [Vec<u8>] = Box::leak(
@@ -428,21 +398,6 @@ mod tests {
         assert_eq!(given.end_of_options(), Some(3));
         assert_eq!(given.operands, ["x".as_bytes()]);
         assert_eq!(read(&["-f", "x"]).end_of_options(), None);
-    }
-
-    #[test]
-    fn a_spared_path_that_is_no_name_refuses_the_run_naming_the_path_and_not_its_pattern() {
-        let rule = keeper::rule(b"notes/\xff");
-        let added = vec![
-            ([b"!", &rule[..]].concat(), b"notes/\xff".to_vec()),
-            ([&rule[..], b"/**"].concat(), b"notes/\xff".to_vec()),
-        ];
-        let words = with_patterns(&[b"-n".to_vec(), b"-X".to_vec()], 2, added);
-        let run = Run::public(words).capture_output().capture_errors().start();
-        match run {
-            Err(Failure::NotAName(path)) => assert_eq!(path, b"notes/\xff"),
-            _ => assert!(crate::links_and_modes::names_every_byte_string()),
-        }
     }
 
     #[test]
