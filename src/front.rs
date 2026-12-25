@@ -44,5 +44,6 @@ mod stash;
 mod status;
 mod table;
 mod transfer;
+mod way_out;
 
 pub use sequence::run;

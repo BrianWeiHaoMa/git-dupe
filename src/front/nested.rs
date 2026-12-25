@@ -59,6 +59,12 @@ pub fn check(workspace: &Workspace, paths: &[Vec<u8>]) -> Option<Outcome> {
     Some(outcome::refuse(&line(operand, &nested, kind)))
 }
 
+/// Whether `check` refuses `path`: it lies strictly below a directory holding a `.git`
+/// entry.
+pub fn inside(root: &Path, path: &[u8]) -> bool {
+    first_inside(root, &[path.to_vec()]).is_some()
+}
+
 /// The first operand in `paths` that lies strictly below a nested repository under `root`,
 /// together with its outermost proper ancestor holding a `.git` entry.
 fn first_inside<'p>(root: &Path, paths: &'p [Vec<u8>]) -> Option<(&'p [u8], Vec<u8>)> {

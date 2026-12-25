@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::{
     Bulk, End, FewAndPast, Output, Scenario, Tree, changed_since, equates_spellings, global_alias,
-    holds, junction, names_number, private_alias, public_git, region_rules, remove_link,
+    holds, junction, names_a_way_out, private_alias, public_git, region_rules, remove_link,
     run_traced, set_mode, symlink, under_each_release, word, write,
 };
 
@@ -285,7 +285,7 @@ fn the_users_words_reach_git_as_where_the_patterns_fit() {
 }
 
 /// `git dupe clean <words>` past the command line is refused with the count of the paths it
-/// spares: no `clean` run is made, nothing is deleted, and the region is settled (G23).
+/// spares, and names the directory of `bulk/` to hide: no `clean` run is made, nothing is deleted, and the region is settled (G23).
 fn refused(s: &Scenario, bulk: &Bulk, words: &[&str], spared: usize, case: &str) {
     let before = Tree::working(&bulk.root);
     let all: Vec<&str> = ["dupe", "clean"].iter().chain(words).copied().collect();
@@ -293,7 +293,7 @@ fn refused(s: &Scenario, bulk: &Bulk, words: &[&str], spared: usize, case: &str)
     let (output, runs) = run_traced(git, &s.dir().join("trace"));
     assert_eq!(output.end, End::Code(128), "{case}, {words:?}: {output:?}");
     assert!(output.stdout.is_empty(), "{case}, {words:?}: {output:?}");
-    names_number(output.only_line("fatal"), spared);
+    names_a_way_out(&output, spared, bulk.deepest());
     assert_eq!(runs.of("clean"), 0, "{case}, {words:?}");
     let changed = changed_since(&before, &bulk.root);
     assert!(changed.is_empty(), "{case}, {words:?}: {changed:?}");

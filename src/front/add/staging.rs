@@ -15,6 +15,7 @@
 //!   the option beside them, so that a list that does not fit is G23's refusal.
 
 use std::io;
+use std::path::Path;
 
 use super::outcome::{self, Outcome};
 use crate::bytes;
@@ -34,8 +35,16 @@ pub struct List<'p> {
     pub excluded: &'p [Vec<u8>],
 }
 
+/// Why a run was not made.
+pub enum NotAdded {
+    /// Its list does not fit on the command line, and Git takes it no other way.
+    TooLong,
+    /// The command ends with this, its line written.
+    Ended(Outcome),
+}
+
 impl List<'_> {
-    fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.paths.len() + self.excluded.len()
     }
 
@@ -53,29 +62,37 @@ impl List<'_> {
 /// where Git `asks_the_user`.
 pub fn run(
     workspace: &Workspace,
-    options: Vec<Vec<u8>>,
+    options: &[Vec<u8>],
     list: &List,
     asks_the_user: bool,
-) -> Result<End, Outcome> {
+) -> Result<End, NotAdded> {
     let private = workspace.private_directory();
-    let add = |words| {
-        Run::private(&private, workspace.root(), words)
-            .own_paths()
-            .users_command()
-    };
-    let ended = match add(on_the_command_line(&options, list)).start() {
+    let add = |words| add(&private, workspace, words);
+    let ended = match add(on_the_command_line(options, list)).start() {
         Err(Failure::TooLong) if !asks_the_user => {
             let input = keeper::unnamed_file(&private, &on_standard_input(list))
-                .map_err(|cause| not_written(workspace, list, &cause))?;
-            add(from_standard_input(&options)).reading(input).start()
+                .map_err(|cause| NotAdded::Ended(not_written(workspace, list, &cause)))?;
+            add(from_standard_input(options)).reading(input).start()
         }
         ended => ended,
     };
     match ended {
         Ok(finished) => Ok(finished.end),
-        Err(Failure::TooLong) => Err(outcome::list_too_long(list.count())),
-        Err(failure) => Err(outcome::not_started(failure)),
+        Err(Failure::TooLong) => Err(NotAdded::TooLong),
+        Err(failure) => Err(NotAdded::Ended(outcome::not_started(failure))),
     }
+}
+
+/// Whether the run that carries `list` would fit on one command line.
+pub fn fits(workspace: &Workspace, options: &[Vec<u8>], list: &List) -> bool {
+    let private = workspace.private_directory();
+    add(&private, workspace, on_the_command_line(options, list)).fits()
+}
+
+fn add<'r>(private: &'r Path, workspace: &'r Workspace, words: Vec<Word>) -> Run<'r> {
+    Run::private(private, workspace.root(), words)
+        .own_paths()
+        .users_command()
 }
 
 /// The words of the run that carries its list: `options`, `--`, the pathspecs.

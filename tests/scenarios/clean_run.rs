@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::{
     End, Runs, Scenario, Tree, Twin, changed_since, command_line_limit, daily_state, name_accepted,
-    names, names_number, private_add, private_commit, region_rules, run_traced, run_words,
+    names, names_a_way_out, private_add, private_commit, region_rules, run_traced, run_words,
     under_each_release, write,
 };
 
@@ -211,7 +211,8 @@ fn under_x_one_ignore_question_comes_before_clean_whatever_the_hidden_files() {
 /// ignored `build/`, so long and so many that their three patterns each under `-X`
 /// without `-d` overflow one command line while settle's listing, one pathspec each,
 /// fits on it: the refusal is the `clean`'s, never settle's (G23). Beyond E8's thousand
-/// paths, the only way to stage it without an environment over 1 MiB.
+/// paths, the only way to stage it without an environment over 1 MiB. Hiding `build` is the
+/// way out (G25).
 #[test]
 fn a_clean_whose_patterns_do_not_fit_is_refused_naming_their_count_and_settles() {
     under_each_release(|s| {
@@ -235,7 +236,7 @@ fn a_clean_whose_patterns_do_not_fit_is_refused_naming_their_count_and_settles()
         assert_eq!(output.end, End::Code(128), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         // Every spared path, `.gitdupe` among them, and the one ignored ancestor.
-        names_number(output.only_line("fatal"), count + 2);
+        names_a_way_out(&output, count + 2, "build");
         assert_eq!(runs.of("clean"), 0, "{runs:?}");
         assert!(changed_since(&before, &dir).is_empty());
         assert_eq!(region_rules(&dir).len(), count + 1);

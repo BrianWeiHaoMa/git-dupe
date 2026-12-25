@@ -53,10 +53,11 @@ use std::path::Path;
 use super::lines;
 use super::outcome::{self, Outcome};
 use super::table::{self, Entry, Read, Value};
+use super::way_out;
 use crate::bytes;
 use crate::guards::clean::{self as patterns, Arrangement};
-use crate::guards::operand;
-use crate::keeper;
+use crate::guards::{hide, operand};
+use crate::keeper::{self, Failed, Hidden};
 use crate::runner::locate::{Workspace, directory_at, nested_repository_at};
 
 const DIRECTORIES: Entry = Entry::short(b'd', Value::None);
@@ -120,14 +121,11 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     if query_outermost {
         query.extend(patterns::outermost_ancestors(region));
     }
-    let tracked = if query.is_empty() {
-        BTreeSet::new()
-    } else {
-        let query: Vec<Vec<u8>> = query.iter().cloned().collect();
-        match keeper::tracked_in_the_users_index(&query) {
-            Ok(tracked) => tracked,
-            Err(failed) => return outcome::failed(failed),
-        }
+    // A directory holding a `.git` entry is asked about for the paths below it.
+    let held = holding_git.union(&entered).map(Vec::as_slice).collect();
+    let tracked = match tracked(workspace, &hidden, &query, held) {
+        Ok(tracked) => tracked,
+        Err(ended) => return ended,
     };
     if let Some(word) = non_literal
         && let Some((path, directory)) = patterns::loose(region, &tracked)
@@ -159,7 +157,28 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     } else {
         Arrangement::Excluded
     };
-    sparing::run(root, read, words, &spared, &arrangement)
+    sparing::run(workspace, &hidden, read, words, &spared, &arrangement)
+}
+
+/// What the index `clean` reads holds at or below `query`, or G23's refusal of that list, in
+/// which `held` stand for being hidden.
+fn tracked(
+    workspace: &Workspace,
+    hidden: &Hidden,
+    query: &BTreeSet<Vec<u8>>,
+    held: Vec<&[u8]>,
+) -> Result<BTreeSet<Vec<u8>>, Outcome> {
+    if query.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let query: Vec<Vec<u8>> = query.iter().cloned().collect();
+    keeper::tracked_in_the_users_index(&query).map_err(|failed| match failed {
+        Failed::TooLong(count) => way_out::refuse(workspace, hidden, count, &held, |directories| {
+            let once = hide::once_hidden(&query, directories);
+            keeper::tracked_in_the_users_index(&once).is_ok()
+        }),
+        failed => outcome::failed(failed),
+    })
 }
 
 /// The askable ancestors of `spared` that public Git ignores under `-X` (`Holds/G16`).
@@ -175,7 +194,7 @@ fn ignored_ancestors(
     queried: &BTreeSet<Vec<u8>>,
     tracked: &BTreeSet<Vec<u8>>,
     already_queried_outermost: bool,
-) -> Result<BTreeSet<Vec<u8>>, keeper::Failed> {
+) -> Result<BTreeSet<Vec<u8>>, Failed> {
     let asked = askable(workspace.root(), &patterns::ancestors(spared));
     if asked.is_empty() {
         return Ok(BTreeSet::new());

@@ -1,7 +1,7 @@
 //! `add` where the hidden paths it stages, one pathspec each, pass one Git command line: Git
 //! is given the same list on standard input, whole, and stages what it stages where the list
 //! fits (G13, G14, G15, G22), however git-dupe itself ends (G21). `-p` and `-e`, under which
-//! Git asks the user, are refused with the count (G23).
+//! Git asks the user, are refused with the count and the directory to hide (G23, G25).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::{
     End, ForwardEffect, Output, Scenario, entry_names, holds, long_named, name_accepted, names,
-    names_number, past_one_command_line, private_add, private_alias, private_commit, records,
+    names_a_way_out, past_one_command_line, private_add, private_alias, private_commit, records,
     run_traced, under_each_release, write,
 };
 
@@ -331,6 +331,7 @@ fn patch_and_edit_refuse_with_the_count_and_change_nothing() {
         let below = |path: &str| path.starts_with("notes/") || path.starts_with("vendor/");
         let alone = laid.changed.iter().filter(|(_, path)| !below(path)).count();
         let count = 3 + alone + laid.bulk.len() + 1;
+        let directory = laid.bulk[0].rsplit_once('/').unwrap().0;
         let index = fs::read(root.join(".git/dupe/index")).unwrap();
         for (words, count) in [
             (&["-p", "."][..], count),
@@ -344,7 +345,7 @@ fn patch_and_edit_refuse_with_the_count_and_change_nothing() {
             let (output, runs) = run_traced(git.input(b"y\ny\n"), &s.dir().join("trace"));
             assert_eq!(output.end, End::Code(128), "{words:?}: {output:?}");
             assert!(output.stdout.is_empty(), "{words:?}: {output:?}");
-            names_number(output.only_line("fatal"), count);
+            names_a_way_out(&output, count, directory);
             assert_eq!(runs.of("add"), 0, "{words:?}: {runs:?}");
             assert_eq!(fs::read(root.join(".git/dupe/index")).unwrap(), index);
             assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"notes\nvendor\n");

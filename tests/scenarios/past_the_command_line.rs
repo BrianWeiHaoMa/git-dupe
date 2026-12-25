@@ -2,15 +2,17 @@
 //! its own, once so many that one item for each passes one Git command line: every command
 //! ends as it does in a workspace of a few such files, in as many Git runs (G6, G9, G22,
 //! R4), a second machine's `clone` writes its files (G2), and `detach` leaves nothing of
-//! git-dupe's behind (G3). A hint whose own command would not fit is not given (G23).
+//! git-dupe's behind (G3). `status` alone refuses, and names the directory whose hiding is
+//! the way out (G23, G25). A hint whose own command would not fit is not given (G23).
 
 use std::fs;
 use std::path::PathBuf;
 
 use crate::harness::{
     End, Git, Output, Scenario, Tree, changed_since, committing, detached, holds, long_named,
-    now_visible, past_one_command_line, private_head, privately_staged, privately_tracked,
-    region_rules, run_traced, text, under_each_release, warnings, write,
+    names_a_way_out, now_visible, offered, past_one_command_line, private_head, privately_staged,
+    privately_tracked, region_rules, run_traced, runs_as_offered, text, under_each_release,
+    warnings, write,
 };
 
 /// How many files are a few: each step of the walk has one of its own.
@@ -251,6 +253,38 @@ fn every_command_ends_as_where_the_list_fits_and_detach_leaves_nothing() {
             runs.push(said.runs);
         }
         assert_eq!(runs[0], runs[1]);
+    });
+}
+
+#[test]
+fn status_names_the_directory_to_hide_and_runs_once_it_is() {
+    under_each_release(|s| {
+        let notes = notes(s, "past", past_one_command_line());
+        let root = &notes.root;
+        let dupe = |words: &[&str]| s.git(["dupe"].iter().chain(words)).from(root).run();
+        // The project tracks the first file, so that `hide` would refuse its directory.
+        s.git(["rm", "-q", "--cached", "--", &notes.files[0]])
+            .from(root)
+            .succeeds();
+        assert_eq!(dupe(&["unhide", "notes"]).end, End::Code(0));
+
+        let refused = dupe(&["status"]);
+        assert_eq!(refused.end, End::Code(128), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        let directory = notes.files[0].rsplit_once('/').unwrap().0;
+        names_a_way_out(&refused, notes.files.len() + 1, directory);
+        let hint = refused.lines("hint")[0];
+        runs_as_offered(
+            s,
+            root,
+            offered(hint, b"run from the root, '", b"' hides it"),
+        );
+        let status = dupe(&["status"]);
+        assert_eq!(status.end, End::Code(0), "{status:?}");
+
+        assert_eq!(dupe(&["unhide", directory]).end, End::Code(0));
+        assert_eq!(dupe(&["detach", "--force"]).end, End::Code(0));
+        detached(root);
     });
 }
 

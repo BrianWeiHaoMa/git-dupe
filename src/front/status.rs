@@ -16,6 +16,7 @@ use std::path::Path;
 use super::lines::{self, Level};
 use super::outcome::{self, Outcome};
 use super::table::{Entry, Fault, Read, Value};
+use super::way_out;
 use crate::guards::operand::{self, Cleaned};
 use crate::guards::{pathspec, status as confinement};
 use crate::keeper::{self, GITDUPE};
@@ -103,34 +104,14 @@ pub fn status(workspace: &Workspace, read: &Read, paths: Option<&[Vec<u8>]>) -> 
     let exclusions =
         confinement::exclusions(&scope, &publicly_tracked, privately_tracked, &deletions);
 
-    let confined: Vec<Word> = if scope.is_empty() {
-        vec![pathspec::top_literal(NOTHING).into()]
-    } else {
-        scope
-            .iter()
-            .map(|path| Word::naming(pathspec::top_literal(path), path))
-            .collect()
-    };
-    let carried = confined.len() + exclusions.len();
-    let mut words: Vec<Word> = vec!["status".into()];
-    words.extend(read.options().map(Word::from));
-    if !read.spells(&UNTRACKED_FILES) {
-        words.push("--untracked-files=normal".into());
-    }
-    if !read.spells(&IGNORED) {
-        words.push("--ignored".into());
-    }
-    words.push("--".into());
-    words.extend(confined);
     let root = workspace.root();
-    words.extend(exclusions.iter().map(|path| exclusion(root, path)));
-
     let private = workspace.private_directory();
-    match Run::private(&private, workspace.root(), words)
-        .own_paths()
-        .users_command()
-        .start()
-    {
+    let over = |scope: &[Vec<u8>]| {
+        Run::private(&private, root, confined(root, read, scope, &exclusions))
+            .own_paths()
+            .users_command()
+    };
+    match over(&scope).start() {
         Ok(finished) => {
             if hidden.paths.only_gitdupe() {
                 lines::write(
@@ -140,9 +121,37 @@ pub fn status(workspace: &Workspace, read: &Read, paths: Option<&[Vec<u8>]>) -> 
             }
             Outcome::Git(finished.end)
         }
-        Err(Failure::TooLong) => outcome::list_too_long(carried),
+        Err(Failure::TooLong) => {
+            let count = scope.len() + exclusions.len();
+            let held = confinement::held_for_being_hidden(&scope, region, paths);
+            way_out::refuse(workspace, &hidden, count, &held, |directories| {
+                let once = confinement::scope_once_hidden;
+                over(&once(&scope, region, &deletions, paths, directories)).fits()
+            })
+        }
         Err(failure) => outcome::not_started(failure),
     }
+}
+
+/// The words of Git's `status`, with the user's options as `read`, over `scope` and without
+/// `exclusions`.
+fn confined(root: &Path, read: &Read, scope: &[Vec<u8>], exclusions: &[Vec<u8>]) -> Vec<Word> {
+    let mut words: Vec<Word> = vec!["status".into()];
+    words.extend(read.options().map(Word::from));
+    if !read.spells(&UNTRACKED_FILES) {
+        words.push("--untracked-files=normal".into());
+    }
+    if !read.spells(&IGNORED) {
+        words.push("--ignored".into());
+    }
+    words.push("--".into());
+    if scope.is_empty() {
+        words.push(pathspec::top_literal(NOTHING).into());
+    }
+    let scope = scope.iter();
+    words.extend(scope.map(|path| Word::naming(pathspec::top_literal(path), path)));
+    words.extend(exclusions.iter().map(|path| exclusion(root, path)));
+    words
 }
 
 /// The word that leaves the publicly tracked `path` out, naming it.

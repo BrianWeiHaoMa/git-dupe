@@ -382,6 +382,15 @@ impl<'r> Run<'r> {
         Ok(command)
     }
 
+    /// Whether its words fit on one command line, no size being computed: whether
+    /// `git version` starts with everything after the run's command word, in the environment
+    /// the run would have. It reads no repository, and of those words it reads its own
+    /// options alone: whether it refuses one says nothing here, and its line is not shown.
+    pub fn fits(mut self) -> bool {
+        self.words[0] = "version".into();
+        self.capture_output().capture_errors().start().is_ok()
+    }
+
     /// Runs it to its end.
     pub fn start(self) -> Result<Finished, Failure> {
         let mut command = self.command()?;

@@ -13,19 +13,23 @@
 //!   open. There, and where the second form does not fit either, the patterns not fitting is
 //!   G23's refusal, with the count of the paths.
 
-use std::path::Path;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use super::outcome::{self, Outcome};
 use super::table::Read;
+use crate::front::way_out;
 use crate::guards::clean::{self as patterns, Arrangement};
-use crate::keeper;
-use crate::runner::locate::{may_hold, names_in};
+use crate::guards::{hide, operand};
+use crate::keeper::{self, Hidden};
+use crate::runner::locate::{Workspace, may_hold, names_in};
 use crate::runner::{Failure, Finished, Run, Word};
 
 /// `git clean` with the user's `words`, as `read`, and the patterns that spare `spared`
-/// under `arrangement`.
+/// under `arrangement`. `hidden` is what `spared` was decided from.
 pub fn run(
-    root: &Path,
+    workspace: &Workspace,
+    hidden: &Hidden,
     read: &Read,
     words: &[Vec<u8>],
     spared: &[Vec<u8>],
@@ -33,46 +37,55 @@ pub fn run(
 ) -> Outcome {
     // Before the `--` that ended the reading, else after every word.
     let at = read.end_of_options().unwrap_or(words.len());
-    let sparing = |spared: &[Vec<u8>]| {
+    let sparing = |spared: &[Vec<u8>], arrangement: &Arrangement| {
         let added = patterns::patterns(spared, arrangement, keeper::rule);
-        start(with_patterns(words, at, added))
+        cleaning(with_patterns(words, at, added))
     };
-    let (excluded, carried) = match arrangement {
-        Arrangement::Excluded => (true, spared.len()),
+    let no_ancestors = BTreeSet::new();
+    let (excluded, ancestors) = match arrangement {
+        Arrangement::Excluded => (true, &no_ancestors),
         Arrangement::Unignored {
             ignored_ancestors, ..
-        } => (false, spared.len() + ignored_ancestors.len()),
+        } => (false, *ignored_ancestors),
     };
-    let ended = match sparing(spared) {
-        Err(Failure::TooLong) if excluded && read.operands.is_empty() => {
-            let whole = patterns::wholly_spared(
-                spared,
-                |path| names_in(root, path),
-                |path, name| may_hold(root, path, name),
-            );
-            sparing(&patterns::spared(spared, &whole))
-        }
-        ended => ended,
-    };
-    outcome_of(ended, carried)
+    let mut given = Cow::Borrowed(spared);
+    let mut ended = sparing(&given, arrangement).start();
+    if excluded && read.operands.is_empty() && matches!(ended, Err(Failure::TooLong)) {
+        let root = workspace.root();
+        let whole = patterns::wholly_spared(
+            spared,
+            |path| names_in(root, path),
+            |path, name| may_hold(root, path, name),
+        );
+        given = Cow::Owned(patterns::spared(spared, &whole));
+        ended = sparing(&given, arrangement).start();
+    }
+    if !matches!(ended, Err(Failure::TooLong)) {
+        return outcome_of(ended);
+    }
+    let held: Vec<&[u8]> = given.iter().map(Vec::as_slice).collect();
+    let count = spared.len() + ancestors.len();
+    way_out::refuse(workspace, hidden, count, &held, |directories| {
+        let spared = hide::once_hidden(&given, directories);
+        let mut above = ancestors.clone();
+        above.retain(|path| !operand::at_or_below_any(path, directories));
+        sparing(&spared, &arrangement.lifting(&above)).fits()
+    })
 }
 
 /// `git clean` with the user's `words` alone.
 pub fn run_as_typed(words: &[Vec<u8>]) -> Outcome {
-    outcome_of(start(words.iter().map(Word::from).collect()), 0)
+    outcome_of(cleaning(words.iter().map(Word::from).collect()).start())
 }
 
-fn start(words: Vec<Word>) -> Result<Finished, Failure> {
+fn cleaning(words: Vec<Word>) -> Run<'static> {
     let words = [Word::from("clean")].into_iter().chain(words);
-    Run::public(words).users_command().start()
+    Run::public(words).users_command()
 }
 
-/// How a run ended whose `-e` patterns were written for `carried` paths: the count a refusal
-/// names when the words do not fit (G23).
-fn outcome_of(ended: Result<Finished, Failure>, carried: usize) -> Outcome {
+fn outcome_of(ended: Result<Finished, Failure>) -> Outcome {
     match ended {
         Ok(finished) => Outcome::Git(finished.end),
-        Err(Failure::TooLong) => outcome::list_too_long(carried),
         Err(failure) => outcome::not_started(failure),
     }
 }

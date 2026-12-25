@@ -118,6 +118,24 @@ pub enum Arrangement<'a> {
     },
 }
 
+impl<'a> Arrangement<'a> {
+    /// The same, `ancestors` lifted under `-X` in place of its own.
+    pub fn lifting(&self, ancestors: &'a BTreeSet<Vec<u8>>) -> Arrangement<'a> {
+        match *self {
+            Arrangement::Excluded => Arrangement::Excluded,
+            Arrangement::Unignored {
+                keep_directories_whole,
+                publicly_tracked,
+                ..
+            } => Arrangement::Unignored {
+                ignored_ancestors: ancestors,
+                keep_directories_whole,
+                publicly_tracked,
+            },
+        }
+    }
+}
+
 /// Whether `publicly_tracked`, the caller's listing, names an entry at or below none of
 /// `entered`, the region paths at which `lstat` found a directory or a symbolic link, by
 /// its bytes: one that may lie under one of them through the ASCII case of its letters

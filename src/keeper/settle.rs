@@ -33,7 +33,7 @@ use super::hidden::{self, HiddenPaths};
 use super::region::{self, StartingRegion};
 use super::{Failed, listing};
 use crate::guards::hide as decision;
-use crate::guards::operand::{self, Cleaned};
+use crate::guards::operand::Cleaned;
 use crate::guards::pathspec;
 use crate::runner::locate::{Workspace, present};
 
@@ -177,18 +177,14 @@ impl<'l> Listings<'l> {
     }
 
     /// Whether `git dupe hide -- <path>`, run from the root, would hide the released `path`
-    /// again: a path whose offered operand `hide` reads as that literal path
-    /// (`operand::offered`), and none of `hide`'s refusals over the listings settle took,
-    /// which hold the path and `.gitdupe` (F5, G11).
+    /// again, over the listings settle took, which hold the path and `.gitdupe` (F5, G11).
     fn hideable(&self, path: &[u8]) -> bool {
-        operand::literal(&operand::offered(path)).is_ok()
-            && decision::refusal(
-                &[path.to_vec()],
-                gitdupe::NAME,
-                &self.hidden.privately_tracked,
-                self.publicly_tracked,
-            )
-            .is_none()
+        decision::takes(
+            path,
+            gitdupe::NAME,
+            &self.hidden.privately_tracked,
+            self.publicly_tracked,
+        )
     }
 }
 

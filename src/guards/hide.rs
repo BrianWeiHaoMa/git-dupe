@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use super::operand::at_or_below;
+use super::operand::{self, at_or_below};
 
 /// Why the given paths are not hidden.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,20 +40,50 @@ pub fn refusal(
     if let Some(refusal) = gitdupe_refusal(gitdupe, privately_tracked, publicly_tracked) {
         return Some(refusal);
     }
+    let mut under: Vec<Vec<u8>> = Vec::new();
+    for path in paths {
+        if holds_publicly_tracked(path, publicly_tracked) && !under.contains(path) {
+            under.push(path.clone());
+        }
+    }
+    if under.is_empty() {
+        return None;
+    }
     let count = publicly_tracked
         .iter()
         .filter(|tracked| paths.iter().any(|path| at_or_below(tracked, path)))
         .count();
-    let mut under: Vec<Vec<u8>> = Vec::new();
-    for path in paths {
-        let holds = publicly_tracked
-            .iter()
-            .any(|tracked| at_or_below(tracked, path));
-        if holds && !under.contains(path) {
-            under.push(path.clone());
-        }
-    }
-    (count > 0).then_some(Refusal::PubliclyTracked { count, under })
+    Some(Refusal::PubliclyTracked { count, under })
+}
+
+/// G11's rule: the project tracks something at or below `path`.
+fn holds_publicly_tracked(path: &[u8], publicly_tracked: &BTreeSet<Vec<u8>>) -> bool {
+    operand::any_at_or_below(publicly_tracked, path)
+}
+
+/// Whether `git dupe hide -- <path>`, run from the root, passes `refusal`, the operand a
+/// line offers for `path` (`operand::offered`) being read as that literal path: what a line
+/// that offers the command asks first (G25). `publicly_tracked` is a public listing that
+/// covers `path` and `.gitdupe`. The refusal below a nested repository is not among these.
+pub fn takes(
+    path: &[u8],
+    gitdupe: &[u8],
+    privately_tracked: &BTreeSet<Vec<u8>>,
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+) -> bool {
+    operand::literal(&operand::offered(path)).is_ok()
+        && gitdupe_refusal(gitdupe, privately_tracked, publicly_tracked).is_none()
+        && !holds_publicly_tracked(path, publicly_tracked)
+}
+
+/// What a list of `paths` holds once `directories` are hidden: each path at or below none of
+/// them, and each of them, in byte order.
+pub fn once_hidden(paths: &[Vec<u8>], directories: &BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {
+    let staying = paths
+        .iter()
+        .filter(|path| !operand::at_or_below_any(path, directories));
+    let once: BTreeSet<&Vec<u8>> = staying.chain(directories).collect();
+    once.into_iter().cloned().collect()
 }
 
 #[cfg(test)]
@@ -144,6 +174,36 @@ mod tests {
             None
         );
         assert_eq!(gitdupe_refusal(GITDUPE, &set(&[]), &set(&[])), None);
+    }
+
+    #[test]
+    fn a_line_offers_hide_only_for_a_path_it_takes() {
+        let taken = |path: &[u8], private: &[&[u8]], public: &[&[u8]]| {
+            takes(path, GITDUPE, &set(private), &set(public))
+        };
+        assert!(taken(b"notes", &[b"notes/a"], &[b"notes-old/a", b"notesX"]));
+        // Offered as `./:x`.
+        assert!(taken(b":x", &[], &[]));
+        for pattern in [&b"a[1]"[..], b"a*", b"a?/b"] {
+            assert!(!taken(pattern, &[], &[]));
+        }
+        for public in [&b"notes"[..], b"notes/shared.md", b"notes/a/b"] {
+            assert!(!taken(b"notes", &[public], &[public]));
+        }
+        assert!(!taken(b"notes", &[], &[GITDUPE]));
+        assert!(taken(b"notes", &[GITDUPE], &[GITDUPE]));
+    }
+
+    #[test]
+    fn a_hidden_directory_stands_in_place_of_the_paths_it_holds() {
+        let paths =
+            |paths: &[&[u8]]| -> Vec<Vec<u8>> { paths.iter().map(|path| path.to_vec()).collect() };
+        let hidden = paths(&[b".gitdupe", b"n-old/a", b"n/a", b"n/b/c", b"x"]);
+        assert_eq!(
+            once_hidden(&hidden, &set(&[b"n"])),
+            paths(&[b".gitdupe", b"n", b"n-old/a", b"x"])
+        );
+        assert_eq!(once_hidden(&hidden, &set(&[])), hidden);
     }
 
     #[test]

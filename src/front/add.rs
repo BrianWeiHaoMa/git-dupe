@@ -38,14 +38,16 @@ use super::hide::{self, Hiding};
 use super::lines::{self, Level};
 use super::outcome::{self, Outcome};
 use super::table::{Entry, Fault, Read, Value};
+use super::way_out;
 use crate::bytes;
 pub use crate::guards::add::Operand;
 use crate::guards::add::{self as decision, Found, Pathspecs, Scoped};
+use crate::guards::hide::once_hidden;
 use crate::guards::operand::{self, Cleaned};
-use crate::keeper::{self, Failed, GITDUPE};
+use crate::keeper::{self, Failed, GITDUPE, Hidden};
 use crate::runner::locate::{Workspace, directory_at, present};
 use crate::runner::{End, Failure, Run, records};
-use staging::List;
+use staging::{List, NotAdded};
 
 const DRY_RUN: Entry = Entry::both(b'n', "dry-run", Value::None);
 const PATCH: Entry = Entry::both(b'p', "patch", Value::None);
@@ -248,7 +250,9 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         pathspecs = pathspecs.answered(&scope, &ignored, privately_tracked);
     }
 
-    if !to_hide.is_empty() {
+    let as_read = if to_hide.is_empty() {
+        Some(hidden)
+    } else {
         let hiding = if read.spells(&DRY_RUN) {
             Hiding::DryRun
         } else {
@@ -258,10 +262,11 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         {
             return ended;
         }
-    }
+        None
+    };
 
-    let first = read.options().map(<[u8]>::to_vec).collect();
-    let second = read
+    let first: Vec<Vec<u8>> = read.options().map(<[u8]>::to_vec).collect();
+    let second: Vec<Vec<u8>> = read
         .options_without(&ALL_FLAG)
         .into_iter()
         .chain([b"-u".to_vec()])
@@ -278,7 +283,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
             paths,
             excluded: &pathspecs.exclusions,
         };
-        match staging::run(workspace, options, &list, asks_the_user) {
+        match staging::run(workspace, &options, &list, asks_the_user) {
             Ok(End::Code(code)) => {
                 literal_run.get_or_insert(code);
                 if status == End::Code(0) {
@@ -286,7 +291,13 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
                 }
             }
             Ok(signal) => return Outcome::Git(signal),
-            Err(ended) => return ended,
+            Err(NotAdded::TooLong) => {
+                return match &as_read {
+                    Some(hidden) => too_long(workspace, hidden, &scope.literals, &options, &list),
+                    None => outcome::list_too_long(list.count()),
+                };
+            }
+            Err(NotAdded::Ended(ended)) => return ended,
         }
     }
     let literals: Vec<&[u8]> = scope.literals.iter().map(Vec::as_slice).collect();
@@ -340,6 +351,30 @@ fn ignored_hint_owed(
     ignores_any: impl FnOnce() -> bool,
 ) -> bool {
     literal_run == Some(1) && !literals.is_empty() && !forced && ignores_any()
+}
+
+/// The refusal of `list`, given with `options`, in which the paths of the operands
+/// `literals` stay whatever is hidden above them, and a form's do not.
+fn too_long(
+    workspace: &Workspace,
+    hidden: &Hidden,
+    literals: &[Vec<u8>],
+    options: &[Vec<u8>],
+    list: &List,
+) -> Outcome {
+    let literals: BTreeSet<&Vec<u8>> = literals.iter().collect();
+    let paths = list.paths.iter().cloned();
+    let (typed, brought_in): (Vec<_>, Vec<_>) = paths.partition(|path| literals.contains(path));
+    let held: Vec<&[u8]> = brought_in.iter().map(Vec::as_slice).collect();
+    way_out::refuse(workspace, hidden, list.count(), &held, |directories| {
+        let mut paths = once_hidden(&brought_in, directories);
+        paths.extend_from_slice(&typed);
+        let once = List {
+            paths: &paths,
+            ..*list
+        };
+        staging::fits(workspace, options, &once)
+    })
 }
 
 /// The run of the user's words unchanged.

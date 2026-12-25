@@ -167,15 +167,23 @@ remote.
   `git worktree prune` delete a linked worktree's dupe with it, whatever files of yours
   stand on disk, which are ignored files to the project's Git: save its work first, in
   the order [Questions](questions.md) gives.
-- **Up to 1,000 hidden paths, a few thousand files.** That is the envelope the suite
-  covers, the hidden paths not below another one taking at most 128,000 bytes together.
-  They are passed to Git on one command line; a list that does not fit is refused,
-  naming the count, never truncated. Files below a hidden directory do not count toward
-  the paths: `notes/` is one path. A file tracked by itself is one, so with hundreds of
-  them in a directory that is wholly yours, `git dupe hide <dir>` makes `git dupe status`
-  several times faster, Git then given the one directory, and hides what is new there;
-  status then also lists what the dupe does not track there, and thousands of such files
-  make it slower instead.
+- **Several thousand private files, not any number.** Files below a hidden directory do
+  not count one by one: `notes/` is one hidden path. A file tracked by itself is one, so
+  `git dupe unhide notes/` leaves one for each file tracked there. Several thousand of
+  those are covered, and Git's own work grows with them. With hundreds of them in a
+  directory that is wholly yours, `git dupe hide <dir>` makes `git dupe status` several
+  times faster, Git then given the one directory. Status then also lists what the dupe
+  does not track there, and thousands of such files make it slower instead.
+- **Four commands need the hidden paths they act on to fit on one Git command line.** They
+  are `git dupe status`; `git dupe add -p`; `git dupe add -e`; and `git dupe clean`, which
+  gives Git a directory that holds nothing but hidden paths in place of all of them, but
+  not with `-X`, with a pathspec, or where the directory also holds a `.gitignore` or a
+  nested repository. They refuse a list that does not fit, naming the count, and never act
+  on part of it. Most often a `hint:` then names the way out: `git dupe hide <dir>` makes
+  a directory that holds many of the paths one path, and hides everything else there too,
+  now or later. It names no directory in which the project tracks a file, and none where
+  the list would still be too long. Every other command does its work whether or not the
+  paths fit.
 
 - **An end forced on git-dupe alone leaves Git running.** A terminal's Ctrl-C reaches
   git-dupe and its Git child together and ends both. A signal sent to the git-dupe
@@ -189,11 +197,10 @@ remote.
 The commands of a day's work hold in PowerShell, `cmd`, and Git Bash. Windows differs in
 these, where keeping Linux's and macOS's behavior is impossible or out of proportion:
 
-- Its command line holds fewer hidden paths: their paths and those of other worktrees'
-  regions take at most 32,000 UTF-16 code units together, each path counted with 15
-  more, 2 more when it holds a space, and 1 more for each `"` in it and each character
-  its exclude rule escapes, which is 17,000 units of paths at 1,000 paths that hold no
-  space and no such character.
+- Its command line is shorter, 32,767 UTF-16 code units, which a few hundred hidden
+  paths can fill: in `git dupe status` each takes its own length and 15 more, and 2 more
+  when it holds a space. The commands that refuse a longer list, named above, then refuse
+  sooner than on Linux and macOS, and the others do their work as they do there.
 - `.gitdupe` is read as UTF-8, its byte order mark and CRLF line endings dropped. What
   Windows PowerShell 5.1's `>` writes is UTF-16: that file cannot be read, every command
   says so in a warning and leaves the exclude rules as they stood, so that what they hid

@@ -162,6 +162,7 @@ mod transfer_runs;
 mod unhide;
 mod usage;
 mod version;
+mod way_out;
 mod windows_names_links_and_variables;
 mod workspace;
 mod workspace_lifetime;

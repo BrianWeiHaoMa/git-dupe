@@ -17,6 +17,10 @@ Every change a user of git-dupe would notice, newest first, in the form of
   `git dupe git …` and the rest end with their own status and warnings, `clone` writes
   its files, and `detach` completes. `status` gives Git a list of its own, and still
   refuses one that does not fit.
+- The refusal of a list that does not fit on one Git command line now names the way out
+  where hiding a directory is one: a `hint:` with the `git dupe hide -- <dir>` command that
+  makes the directory one hidden path in place of the many in it, and hides everything else
+  there too. `status`, `add -p`, `add -e`, and `clean` print it.
 - `git dupe add .`, `git dupe add -A`, and `git dupe add <dir>` stage what they should
   when their paths do not fit on one Git command line, where they used to refuse, exit
   128: Git then reads the list from standard input. `git dupe add -p` and

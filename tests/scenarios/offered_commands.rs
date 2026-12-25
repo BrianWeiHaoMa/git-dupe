@@ -14,7 +14,8 @@ use std::path::Path;
 
 use crate::harness::{
     End, Output, Scenario, committing, holds, name_accepted, names, offered, private_commit,
-    privately_tracked, publicly_tracked, symlink, under_each_release, write,
+    privately_tracked, publicly_tracked, run_as_offered, runs_as_offered, runs_as_offered_under,
+    symlink, under_each_release, write,
 };
 
 /// The part a name this filesystem refuses leaves out.
@@ -39,43 +40,6 @@ fn git_under(s: &Scenario, words: &[&str], root: &Path, setting: Option<&str>) -
         Some(name) => git.variable(name, "1").run(),
         None => git.run(),
     }
-}
-
-/// Runs `command`, as a line offers it, through the scenario's shell from `root`.
-fn run_as_offered(s: &Scenario, root: &Path, command: &[u8]) -> Output {
-    run_as_offered_under(s, root, command, None)
-}
-
-/// `run_as_offered` with `setting` exported.
-fn run_as_offered_under(
-    s: &Scenario,
-    root: &Path,
-    command: &[u8],
-    setting: Option<&str>,
-) -> Output {
-    let command = std::str::from_utf8(command).expect("a UTF-8 command");
-    let shell = s.program(s.shell(), ["-c", command]).from(root);
-    match setting {
-        Some(name) => shell.variable(name, "1").run(),
-        None => shell.run(),
-    }
-}
-
-/// `run_as_offered`, which must exit 0.
-fn runs_as_offered(s: &Scenario, root: &Path, command: &[u8]) -> Output {
-    runs_as_offered_under(s, root, command, None)
-}
-
-/// `run_as_offered_under`, which must exit 0.
-fn runs_as_offered_under(
-    s: &Scenario,
-    root: &Path,
-    command: &[u8],
-    setting: Option<&str>,
-) -> Output {
-    let output = run_as_offered_under(s, root, command, setting);
-    assert_eq!(output.end, End::Code(0), "{setting:?} {output:?}");
-    output
 }
 
 fn tracked(paths: &[Vec<u8>], path: &str) -> bool {

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use super::hide;
 use super::operand;
 use super::pathspec;
 use super::scope;
@@ -60,6 +61,49 @@ pub fn scope(
         .filter(|path| !operand::ancestors(path).any(|above| scope.contains(above)))
         .cloned()
         .collect()
+}
+
+/// The paths of `scope` it holds for being hidden, each gone from it once a directory above
+/// the path is hidden: not a staged deletion, and not a path the user named and no path
+/// above it, which the scope then still holds.
+pub fn held_for_being_hidden<'s>(
+    scope: &'s [Vec<u8>],
+    region: &[Vec<u8>],
+    user_paths: Option<&[Vec<u8>]>,
+) -> Vec<&'s [u8]> {
+    let region: BTreeSet<&[u8]> = region.iter().map(Vec::as_slice).collect();
+    let named = user_paths.unwrap_or_default().iter().map(Vec::as_slice);
+    let named: BTreeSet<&[u8]> = named.collect();
+    let named_alone = |path: &[u8]| {
+        named.contains(path)
+            && !named.contains(&b""[..])
+            && !operand::ancestors(path).any(|above| named.contains(above))
+    };
+    scope
+        .iter()
+        .map(Vec::as_slice)
+        .filter(|path| region.contains(path) && !named_alone(path))
+        .collect()
+}
+
+/// `scope` once `directories` are hidden, with every staged deletion it holds, though one
+/// below them would add nothing to it: a list long for the paths just released is not one
+/// to shorten by hiding them again.
+pub fn scope_once_hidden(
+    scope: &[Vec<u8>],
+    region: &[Vec<u8>],
+    deletions: &BTreeSet<Vec<u8>>,
+    user_paths: Option<&[Vec<u8>]>,
+    directories: &BTreeSet<Vec<u8>>,
+) -> Vec<Vec<u8>> {
+    let still_hidden: BTreeSet<&Vec<u8>> = region.iter().collect();
+    let released = scope
+        .iter()
+        .filter(|path| deletions.contains(*path) && !still_hidden.contains(path));
+    let region = hide::once_hidden(region, directories);
+    let mut once: BTreeSet<Vec<u8>> = released.cloned().collect();
+    once.extend(self::scope(&region, deletions, user_paths));
+    once.into_iter().collect()
 }
 
 /// The exclusions: each publicly tracked path at or below a scope path, unless the private
@@ -136,6 +180,49 @@ mod tests {
         assert_eq!(
             scope(&paths(&[b"notes"]), &beside, None),
             paths(&[b"notes", b"notes-old/x"])
+        );
+    }
+
+    #[test]
+    fn a_path_is_in_the_scope_for_being_hidden_unless_only_named_or_deleted() {
+        let region = paths(&[b".gitdupe", b"notes/a", b"notes/b", b"notes/c/d"]);
+        let deletions = set(&[b"notes/gone"]);
+        let held = |user: Option<&[&[u8]]>| {
+            let user = user.map(paths);
+            let scope = scope(&region, &deletions, user.as_deref());
+            let held = held_for_being_hidden(&scope, &region, user.as_deref());
+            held.iter().map(|path| path.to_vec()).collect::<Vec<_>>()
+        };
+        assert_eq!(held(None), region);
+        assert_eq!(held(Some(&[b""])), region);
+        assert_eq!(held(Some(&[b"notes", b"notes/a"])), region[1..]);
+        // Named by itself, a path stays whatever is hidden above it.
+        assert_eq!(held(Some(&[b"notes/a", b"notes/c"])), region[3..]);
+    }
+
+    #[test]
+    fn once_a_directory_is_hidden_the_scope_holds_it_and_what_was_released_there() {
+        // Listed in `.gitdupe`, `notes/a` is hidden still, though its deletion is staged.
+        let region = paths(&[b".gitdupe", b"notes/a", b"notes/b", b"x"]);
+        let deletions = set(&[b"notes/a", b"notes/gone"]);
+        let once = |user: Option<&[&[u8]]>| {
+            let user = user.map(paths);
+            let scope = scope(&region, &deletions, user.as_deref());
+            let directories = set(&[b"notes"]);
+            scope_once_hidden(&scope, &region, &deletions, user.as_deref(), &directories)
+        };
+        assert_eq!(
+            once(None),
+            paths(&[b".gitdupe", b"notes", b"notes/gone", b"x"])
+        );
+        // Each named path is the scope there, and one that nothing hidden lies at is not.
+        assert_eq!(
+            once(Some(&[b"notes/a", b"notes/b", b"scratch"])),
+            paths(&[b"notes/a", b"notes/b"])
+        );
+        assert_eq!(
+            once(Some(&[b"notes", b"scratch"])),
+            paths(&[b"notes", b"notes/gone"])
         );
     }
 
