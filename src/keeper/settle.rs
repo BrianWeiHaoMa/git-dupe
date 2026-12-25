@@ -9,9 +9,10 @@
 //! path, a path the listing names being one public Git does not ignore. Each finding is
 //! one warning. A foreign path is named only where public Git ignores it and the listing
 //! does not name it, and never where the region is left as it is (G27). A released or
-//! foreign path's warning names `git dupe hide` when `hide` would take it, which the
-//! guards decide over the same two listings, `.gitdupe` being a region path always: no
-//! further Git run asks (G9, G11, G22, G25, G27).
+//! foreign path's warning names `git dupe hide` when `hide` would take it, which
+//! `nested::hide_takes` decides over the same two listings, `.gitdupe` being a region path
+//! always, and by `lstat` of the directories above the path: no further Git run asks (G9,
+//! G11, G22, G25, G27).
 //!
 //! A `.gitdupe` that cannot be read, and a private listing that settle cannot take, leave
 //! the region as it is, because without either the hidden paths are not known and a rule
@@ -25,14 +26,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
+use std::path::Path;
 
 use super::exposure::{self, Asked};
 use super::foreign::Foreign;
 use super::gitdupe::{self, SetAside};
 use super::hidden::{self, HiddenPaths};
+use super::nested::{self, NestedRepositories};
 use super::region::{self, StartingRegion};
 use super::{Failed, listing};
-use crate::guards::hide as decision;
 use crate::guards::operand::Cleaned;
 use crate::guards::pathspec;
 use crate::runner::locate::{Workspace, present};
@@ -98,7 +100,7 @@ pub fn settle(workspace: &Workspace, starting: &StartingRegion) -> Settled {
         hidden: &hidden,
         publicly_tracked: &publicly_tracked,
     };
-    let asked = listings.asked(&released, &standing, &foreign);
+    let asked = listings.asked(root, &released, &standing, &foreign);
     // A question that failed, a signal included, is its warning alone: the command keeps
     // its status (`Composition/Keeper`).
     let answered = exposure::warnings(workspace, &asked, &publicly_tracked, &mut known);
@@ -136,10 +138,11 @@ struct Listings<'l> {
 impl<'l> Listings<'l> {
     /// The paths the question asks about, in order, each with its kind: every hidden path
     /// but one that is no name, which `settle` names instead (G30), tracked by both where the public listing names a privately tracked one (G8); every
-    /// released path; every foreign path standing here; the last two with whether `hide`
-    /// would take them and the worktrees whose regions hold them (G9, G27).
+    /// released path; every foreign path standing here; the last two with whether `hide`,
+    /// run from `root`, would take them and the worktrees whose regions hold them (G9, G27).
     fn asked<'o>(
         &self,
+        root: &Path,
         released: &[&'l [u8]],
         standing: &[&'l [u8]],
         foreign: &Foreign<'o>,
@@ -159,32 +162,27 @@ impl<'l> Listings<'l> {
             };
             (path.as_slice(), kind)
         });
-        let released = released.iter().map(|path| {
+        let mut asked: Vec<(&[u8], Asked)> = hidden.collect();
+        let mut nested = NestedRepositories::under(root);
+        let mut hideable = |path: &[u8]| {
+            let privately_tracked = &self.hidden.privately_tracked;
+            nested::hide_takes(path, privately_tracked, self.publicly_tracked, &mut nested)
+        };
+        asked.extend(released.iter().map(|path| {
             let released = Asked::Released {
-                hideable: self.hideable(path),
+                hideable: hideable(path),
                 owners: foreign.holding(path),
             };
             (*path, released)
-        });
-        let standing = standing.iter().map(|path| {
+        }));
+        asked.extend(standing.iter().map(|path| {
             let foreign = Asked::Foreign {
-                hideable: self.hideable(path),
+                hideable: hideable(path),
                 owners: foreign.holding(path),
             };
             (*path, foreign)
-        });
-        hidden.chain(released).chain(standing).collect()
-    }
-
-    /// Whether `git dupe hide -- <path>`, run from the root, would hide the released `path`
-    /// again, over the listings settle took, which hold the path and `.gitdupe` (F5, G11).
-    fn hideable(&self, path: &[u8]) -> bool {
-        decision::takes(
-            path,
-            gitdupe::NAME,
-            &self.hidden.privately_tracked,
-            self.publicly_tracked,
-        )
+        }));
+        asked
     }
 }
 
@@ -286,7 +284,7 @@ mod tests {
         };
         let others = Vec::new();
         let foreign = Foreign::of(&others);
-        let asked = listings.asked(&released, &standing, &foreign);
+        let asked = listings.asked(Path::new("/w"), &released, &standing, &foreign);
         let asked: Vec<&[u8]> = asked.iter().map(|(path, _)| *path).collect();
 
         let mut named: Vec<&[u8]> = vec![b".gitdupe", b"notes", b"x/y"];

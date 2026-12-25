@@ -22,11 +22,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lines::{self, Level};
-use super::nested;
 use super::outcome::{self, Outcome};
+use crate::guards::operand;
 use crate::guards::quoted::shell_word;
-use crate::guards::{hide, operand};
-use crate::keeper::{self, GITDUPE, Hidden};
+use crate::keeper::{self, GITDUPE, Hidden, NestedRepositories};
 use crate::runner::locate::Workspace;
 
 /// G23's refusal of a list of `count` paths, and one `hint:` where hiding a directory is a
@@ -68,9 +67,9 @@ fn directory(workspace: &Workspace, hidden: &Hidden, held: &[&[u8]]) -> Option<F
     query.push(GITDUPE.to_vec());
     let publicly_tracked = keeper::publicly_tracked_for_a_hint(workspace, &query).ok()?;
     let privately_tracked = &hidden.paths.privately_tracked;
+    let mut nested = NestedRepositories::under(workspace.root());
     found(shared, |directory| {
-        hide::takes(directory, GITDUPE, privately_tracked, &publicly_tracked)
-            && !nested::inside(workspace.root(), directory)
+        keeper::hide_takes(directory, privately_tracked, &publicly_tracked, &mut nested)
     })
 }
 
@@ -96,7 +95,7 @@ struct Found {
 /// Among the `shared` directories, those `hide` would take, by `takes`: the widest, and the
 /// one to name, the narrowest that holds more than half of the paths in the widest that
 /// holds the most.
-fn found(shared: BTreeMap<&[u8], usize>, takes: impl Fn(&[u8]) -> bool) -> Option<Found> {
+fn found(shared: BTreeMap<&[u8], usize>, mut takes: impl FnMut(&[u8]) -> bool) -> Option<Found> {
     let taken: BTreeMap<&[u8], usize> = shared
         .into_iter()
         .filter(|(directory, _)| takes(directory))

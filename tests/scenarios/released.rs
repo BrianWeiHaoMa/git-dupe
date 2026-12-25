@@ -1,15 +1,15 @@
 //! The warning of a path no longer hidden that public Git can see (G9), and the command it
 //! names where there is one (G25): `git dupe hide` where `hide` would hide the path again
 //! (G11, F5), a path beginning with `:` written `./<path>` so that `hide` reads it as that
-//! path, and nothing where `hide` would refuse it, `.gitdupe` unreadable among the causes,
-//! or read it as a usage error.
+//! path, and nothing where `hide` would refuse it, `.gitdupe` unreadable and a nested
+//! repository above the path among the causes, or read it as a usage error.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{
-    End, Output, Scenario, holds, lines_in_order, name_accepted, private_add, private_commit,
-    region_rules, symlink, under_each_release, write,
+    End, Output, Scenario, holds, lines_in_order, name_accepted, offered, private_add,
+    private_commit, region_rules, runs_as_offered, symlink, under_each_release, write,
 };
 
 fn workspace(s: &Scenario) -> PathBuf {
@@ -151,6 +151,50 @@ fn a_released_directory_with_a_publicly_tracked_child_names_no_hide_command() {
         let output = s.git(["dupe", "unhide", "notes"]).from(&dir).succeeds();
         lines_in_order(&output, "hint", &[b"notes is no longer listed in .gitdupe"]);
         released_warning(&output, "notes", false);
+    });
+}
+
+/// A `.git` entry made above a path already hidden: `hide` refuses the path from then on
+/// (G11), whatever the entry is, and takes the nested repository itself and what stands
+/// beside it.
+#[test]
+fn a_released_path_below_a_nested_repository_names_no_hide_command() {
+    under_each_release(|s| {
+        let dir = workspace(s);
+        let below = ["checkout/deep/er/x.md", "checkout/y.md", "lib/notes.md"];
+        let beside = ["checkouts/y.md", "library/deep/x.md", "nested"];
+        for path in below.iter().chain(&beside[..2]) {
+            write(&dir, path, b"private\n");
+        }
+        write(&dir, "nested/z.md", b"private\n");
+        let paths = || below.iter().chain(&beside).copied();
+        s.git(["dupe", "hide", "--"].into_iter().chain(paths()))
+            .from(&dir)
+            .succeeds();
+        s.repository(&dir.join("lib"));
+        s.repository(&dir.join("nested"));
+        // As a submodule's checkout has it, and none that Git would open.
+        write(&dir, "checkout/.git", b"gitdir: ../gone\n");
+
+        let released = s
+            .git(["dupe", "unhide", "--"].into_iter().chain(paths()))
+            .from(&dir)
+            .succeeds();
+        assert_eq!(released.lines("warning").len(), 6, "{released:?}");
+        for path in below {
+            released_warning(&released, path, false);
+            let refused = s.git(["dupe", "hide", "--", path]).from(&dir).run();
+            assert_eq!(refused.end, End::Code(128), "{path}: {refused:?}");
+        }
+        for path in beside {
+            let line = released_warning(&released, path, true);
+            let command = offered(line, b"run from the root, '", b"' hides it again");
+            runs_as_offered(s, &dir, command);
+        }
+        assert_eq!(
+            fs::read(dir.join(".gitdupe")).unwrap(),
+            b"checkouts/y.md\nlibrary/deep/x.md\nnested\n"
+        );
     });
 }
 

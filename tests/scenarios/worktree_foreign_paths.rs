@@ -369,6 +369,30 @@ fn foreign_directory_with_a_publicly_tracked_child_still_warns_without_a_hide_re
 }
 
 #[test]
+fn foreign_path_below_a_nested_repository_here_still_warns_without_a_hide_remedy() {
+    under_each_release(|s| {
+        let main = main_worktree(s, "project");
+        let wt = linked(s, &main, OsStr::new("agent"));
+        for path in ["lib/deep/n.md", "library/n.md"] {
+            hide(s, &main, path);
+            write(&wt.root, path, b"here\n");
+        }
+        s.repository(&wt.root.join("lib"));
+        // `hide` refuses the first here (G11), though not in the main worktree.
+        let expected = [
+            foreign("lib/deep/n.md", b"the main worktree", false),
+            foreign("library/n.md", b"the main worktree", true),
+        ];
+        steady(s, &wt, &expected);
+        let refused = s
+            .git(["dupe", "hide", "--", "lib/deep/n.md"])
+            .from(&wt.root)
+            .run();
+        assert_eq!(refused.end, End::Code(128), "{refused:?}");
+    });
+}
+
+#[test]
 fn foreign_reinclusion_gets_neither_foreign_nor_hidden_exposure_warning() {
     under_each_release(|s| {
         let main = main_worktree(s, "project");

@@ -62,9 +62,10 @@ fn holds_publicly_tracked(path: &[u8], publicly_tracked: &BTreeSet<Vec<u8>>) -> 
 }
 
 /// Whether `git dupe hide -- <path>`, run from the root, passes `refusal`, the operand a
-/// line offers for `path` (`operand::offered`) being read as that literal path: what a line
-/// that offers the command asks first (G25). `publicly_tracked` is a public listing that
-/// covers `path` and `.gitdupe`. The refusal below a nested repository is not among these.
+/// line offers for `path` (`operand::offered`) being read as that literal path.
+/// `publicly_tracked` is a public listing that covers `path` and `.gitdupe`. The refusal
+/// below a nested repository is not among these: a line that offers the command asks
+/// `keeper::hide_takes`, which adds it.
 pub fn takes(
     path: &[u8],
     gitdupe: &[u8],

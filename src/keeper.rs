@@ -43,6 +43,7 @@ mod gitdupe;
 mod hidden;
 mod listing;
 mod lock;
+mod nested;
 mod region;
 mod remove;
 mod replace;
@@ -61,6 +62,7 @@ pub use listing::{
     public_staged as publicly_tracked_staged, staged_deletions,
     users_index as tracked_in_the_users_index,
 };
+pub use nested::{NestedRepositories, hide_takes};
 pub use region::{NotDeleted, StartingRegion, beyond_a_link as region_beyond_a_link, start};
 pub use remove::{RegionKept, remove};
 pub use replace::{unnamed as unnamed_file, whole as replace_whole};

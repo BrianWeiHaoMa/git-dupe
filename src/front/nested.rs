@@ -1,21 +1,17 @@
 //! Refusing `hide` and `add` operands strictly below a nested repository (G11, G13).
 //!
-//! A nested repository is a directory holding a `.git` entry of any kind, as G12 and G16
-//! count one, whether or not Git would open it. Proper ancestors of each operand below
-//! the root are checked outermost first by `lstat`, stopping at any non-directory or
-//! symbolic link so `<symlink>/.git` is never followed. When one is found, one public
-//! `ls-files --stage` query over that outermost directory tells a `160000` public
-//! submodule gitlink apart from a publicly tracked file or tree and from an untracked
-//! nested repository, so git-dupe never offers attaching inside a submodule (G4, N10) or
-//! a publicly tracked path.
+//! The keeper finds the outermost one above an operand by `lstat`
+//! (`keeper::NestedRepositories`). When there is one, one public `ls-files --stage` query
+//! over that directory tells a `160000` public submodule gitlink apart from a publicly
+//! tracked file or tree and from an untracked nested repository, so git-dupe never offers
+//! attaching inside a submodule (G4, N10) or a publicly tracked path.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use super::outcome::{self, Outcome};
 use crate::guards::operand;
 use crate::guards::quoted::quoted;
-use crate::keeper::{self, PublicStaged};
+use crate::keeper::{self, NestedRepositories, PublicStaged};
 use crate::runner::locate::{self, Workspace};
 
 /// What the public index and disk entry say of the outermost nested repository above an
@@ -33,17 +29,6 @@ enum Kind {
     Untracked { attachable: bool },
 }
 
-/// What `lstat` found at a proper ancestor below the root.
-#[derive(Clone, Copy)]
-enum Ancestor {
-    /// Absent, a file, or a symbolic link / junction: never descend past it.
-    NotDirectory,
-    /// A directory with no `.git` entry.
-    Directory,
-    /// A directory holding a `.git` entry of any kind.
-    NestedRepository,
-}
-
 /// Refuses, exit 128, changing nothing, if any operand in `paths` lies strictly below a
 /// directory holding a `.git` entry, naming the outermost such directory and
 /// distinguishing a public submodule checkout from a publicly tracked path and from an
@@ -59,35 +44,13 @@ pub fn check(workspace: &Workspace, paths: &[Vec<u8>]) -> Option<Outcome> {
     Some(outcome::refuse(&line(operand, &nested, kind)))
 }
 
-/// Whether `check` refuses `path`: it lies strictly below a directory holding a `.git`
-/// entry.
-pub fn inside(root: &Path, path: &[u8]) -> bool {
-    first_inside(root, &[path.to_vec()]).is_some()
-}
-
 /// The first operand in `paths` that lies strictly below a nested repository under `root`,
 /// together with its outermost proper ancestor holding a `.git` entry.
 fn first_inside<'p>(root: &Path, paths: &'p [Vec<u8>]) -> Option<(&'p [u8], Vec<u8>)> {
-    let mut known: HashMap<Vec<u8>, Ancestor> = HashMap::new();
-    for path in paths {
-        for ancestor in operand::ancestors(path) {
-            let kind = *known.entry(ancestor.to_vec()).or_insert_with(|| {
-                if !locate::directory_at(root, ancestor) {
-                    Ancestor::NotDirectory
-                } else if locate::nested_repository_at(root, ancestor) {
-                    Ancestor::NestedRepository
-                } else {
-                    Ancestor::Directory
-                }
-            });
-            match kind {
-                Ancestor::NotDirectory => break,
-                Ancestor::Directory => {}
-                Ancestor::NestedRepository => return Some((path.as_slice(), ancestor.to_vec())),
-            }
-        }
-    }
-    None
+    let mut nested = NestedRepositories::under(root);
+    paths
+        .iter()
+        .find_map(|path| Some((path.as_slice(), nested.above(path)?.to_vec())))
 }
 
 fn classify(nested: &[u8], staged: &PublicStaged, git_is_dir: bool) -> Kind {
