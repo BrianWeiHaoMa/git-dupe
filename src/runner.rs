@@ -6,9 +6,10 @@
 //! words as bytes, whether its command word is the user's, which streams it captures, the
 //! bytes it is fed or the file it reads, whether its paths are git-dupe's own, and whether
 //! it reads the index the user's own command reads. Its environment is built by
-//! `environment` alone, never by a caller (G10), but for a variable one run sets over it
-//! for itself, by `variable`: `GIT_GRAFT_FILE` on the `rev-list` that `detach` decides by,
-//! and on no other run (`Composition/Runner`, `Holds/G3`).
+//! `environment` alone, never by a caller (G10), but for what two runs set over it for
+//! themselves, by `variable`: `GIT_GRAFT_FILE` on the `rev-list` that `detach` decides by
+//! (`Composition/Runner`, `Holds/G3`), and what Git's `add -p` adds for the Git it starts,
+//! on the `git version` asked before that `add` (`Holds/G13, G14`).
 //!
 //! A run whose command word is the user's carries `-c help.autocorrect=0` before that
 //! word, written by `arguments` and nowhere else, so that a word Git does not know is
@@ -382,13 +383,18 @@ impl<'r> Run<'r> {
         Ok(command)
     }
 
-    /// Whether its words fit on one command line, no size being computed: whether
-    /// `git version` starts with everything after the run's command word, in the environment
-    /// the run would have. It reads no repository, and of those words it reads its own
-    /// options alone: whether it refuses one says nothing here, and its line is not shown.
-    pub fn fits(mut self) -> bool {
+    /// Whether it would start, no size being computed: whether `git version` starts with
+    /// everything after the run's command word, in the environment the run would have. It reads
+    /// no repository, and of those words it reads its own options alone: whether it refuses one
+    /// says nothing here, and its line is not shown.
+    pub fn would_start(mut self) -> Result<(), Failure> {
         self.words[0] = "version".into();
-        self.capture_output().capture_errors().start().is_ok()
+        self.capture_output().capture_errors().start().map(|_| ())
+    }
+
+    /// Whether its words fit on one command line, as `would_start` finds.
+    pub fn fits(self) -> bool {
+        self.would_start().is_ok()
     }
 
     /// Runs it to its end.

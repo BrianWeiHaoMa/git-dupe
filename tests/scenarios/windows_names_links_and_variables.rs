@@ -163,7 +163,11 @@ fn a_listed_name_that_is_not_utf_8_is_refused_by_add_and_clean_and_named_by_deta
         write(&root, "scratch.txt", b"scratch\n");
         let index = s.private(&root).git(["ls-files", "-s"]).succeeds().stdout;
 
-        for words in [&["dupe", "add", "-A"][..], &["dupe", "clean", "-fdx"]] {
+        for words in [
+            &["dupe", "add", "-A"][..],
+            &["dupe", "add", "-p", "."],
+            &["dupe", "clean", "-fdx"],
+        ] {
             let refused = s.git(words).from(&root).run();
             assert_eq!(refused.end, End::Code(128), "{words:?}: {refused:?}");
             names(the_refusal(&refused), NO_NAME);

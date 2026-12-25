@@ -31,6 +31,11 @@ Every change a user of git-dupe would notice, newest first, in the form of
   when their paths do not fit on one Git command line, where they used to refuse, exit
   128: Git then reads the list from standard input. `git dupe add -p` and
   `git dupe add -e`, which use the terminal or the editor, still refuse such a list.
+- `git dupe add -p` now refuses, exit 128, a list that Git could start with but not pass on,
+  naming the way out as above. Git itself used to end there, exit 1, over a list a little
+  shorter than one refused, with `cannot exec 'diff-files': Argument list too long`, or on
+  Windows `cannot spawn git: Filename too long`, at some 620 to 730 hidden paths of 30
+  bytes. Nothing was staged then either.
 - `git dupe clean` no longer refuses, exit 128, after such an `unhide`: where one exclude
   pattern for each hidden path does not fit on one command line, it spares a directory
   that holds nothing but hidden paths by one pattern, and deletes and prints what it would

@@ -1,6 +1,6 @@
 //! The environments of the two kinds of run (G10). Every run inherits the environment
 //! git-dupe received, changed here by the fixed rules below and by nothing else, before
-//! the one run that sets a variable of its own sets it over them (`Run::variable`). The
+//! a run that sets a variable of its own sets it over them (`Run::variable`). The
 //! changes are made through `Command`'s own environment and a value is read through the
 //! caller's lookup, because only those fold a variable's name where the platform does: on
 //! Windows a received `Git_Dir` is `GIT_DIR` (S20).
@@ -29,7 +29,7 @@
 //!   word is the user's has no own command word, and neither rule that reads one applies
 //!   to it: the user's `git dupe config` reads `GIT_CONFIG` as `git config` does.
 //!
-//! No variable is set or removed but those named here and that one run's; `LC_ALL` and
+//! No variable is set or removed but those named here and such a run's; `LC_ALL` and
 //! `LANG` are never set (R5).
 
 use std::ffi::OsString;

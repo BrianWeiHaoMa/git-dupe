@@ -46,6 +46,7 @@ mod add;
 mod add_forms;
 mod add_ignored;
 mod add_past_the_command_line;
+mod add_patch_past_the_command_line;
 mod add_settings;
 mod add_skipped;
 mod add_tracked_only;

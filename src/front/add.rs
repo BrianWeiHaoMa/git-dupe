@@ -47,7 +47,7 @@ use crate::guards::operand::{self, Cleaned};
 use crate::keeper::{self, Failed, GITDUPE, Hidden};
 use crate::runner::locate::{Workspace, directory_at, present};
 use crate::runner::{End, Failure, Run, records};
-use staging::{List, NotAdded};
+use staging::{Asks, List, NotAdded};
 
 const DRY_RUN: Entry = Entry::both(b'n', "dry-run", Value::None);
 const PATCH: Entry = Entry::both(b'p', "patch", Value::None);
@@ -114,14 +114,21 @@ const NOT_ASKED: [&Entry; 8] = [
 /// every listed release.
 const TRACKED_ONLY: [&Entry; 5] = [&UPDATE, &PATCH, &EDIT, &REFRESH, &RENORMALIZE];
 
-/// Options under which Git's `add` asks the user, on their standard input or in their
-/// editor, and takes no list of pathspecs there (S4).
-const ASKS_THE_USER: [&Entry; 2] = [&PATCH, &EDIT];
-
 /// Whether the option words restrict `add` to already-tracked paths, so no unhidden
 /// directory operand is hidden first.
 fn tracked_only(read: &Read) -> bool {
     TRACKED_ONLY.iter().any(|entry| read.spells(entry))
+}
+
+/// Where Git's `add` asks the user, `-p` deciding where `-e` stands beside it (S4).
+fn asks(read: &Read) -> Asks {
+    if read.spells(&PATCH) {
+        Asks::Patch
+    } else if read.spells(&EDIT) {
+        Asks::Editor
+    } else {
+        Asks::Nowhere
+    }
 }
 
 /// Whether the all-flag is set: the last of its words sets it.
@@ -271,7 +278,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         .into_iter()
         .chain([b"-u".to_vec()])
         .collect();
-    let asks_the_user = ASKS_THE_USER.iter().any(|entry| read.spells(entry));
+    let asks = asks(read);
     let mut status = End::Code(0);
     // The first run made carries every literal operand.
     let mut literal_run = None;
@@ -283,7 +290,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
             paths,
             excluded: &pathspecs.exclusions,
         };
-        match staging::run(workspace, &options, &list, asks_the_user) {
+        match staging::run(workspace, &options, &list, asks) {
             Ok(End::Code(code)) => {
                 literal_run.get_or_insert(code);
                 if status == End::Code(0) {
@@ -293,7 +300,9 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
             Ok(signal) => return Outcome::Git(signal),
             Err(NotAdded::TooLong) => {
                 return match &as_read {
-                    Some(hidden) => too_long(workspace, hidden, &scope.literals, &options, &list),
+                    Some(hidden) => {
+                        too_long(workspace, hidden, &scope.literals, &options, &list, asks)
+                    }
                     None => outcome::list_too_long(list.count()),
                 };
             }
@@ -353,14 +362,15 @@ fn ignored_hint_owed(
     literal_run == Some(1) && !literals.is_empty() && !forced && ignores_any()
 }
 
-/// The refusal of `list`, given with `options`, in which the paths of the operands
-/// `literals` stay whatever is hidden above them, and a form's do not.
+/// The refusal of `list`, given with `options` under which Git `asks` the user, in which the
+/// paths of the operands `literals` stay whatever is hidden above them, and a form's do not.
 fn too_long(
     workspace: &Workspace,
     hidden: &Hidden,
     literals: &[Vec<u8>],
     options: &[Vec<u8>],
     list: &List,
+    asks: Asks,
 ) -> Outcome {
     let literals: BTreeSet<&Vec<u8>> = literals.iter().collect();
     let paths = list.paths.iter().cloned();
@@ -373,7 +383,7 @@ fn too_long(
             paths: &paths,
             ..*list
         };
-        staging::fits(workspace, options, &once)
+        staging::fits(workspace, options, &once, asks)
     })
 }
 
