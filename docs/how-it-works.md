@@ -181,9 +181,10 @@ remote.
   nested repository. They refuse a list that does not fit, naming the count, and never act
   on part of it. Most often a `hint:` then names the way out: `git dupe hide <dir>` makes
   a directory that holds many of the paths one path, and hides everything else there too,
-  now or later. It names no directory in which the project tracks a file, and none where
-  the list would still be too long. Every other command does its work whether or not the
-  paths fit.
+  now or later. It names no directory in which the project tracks a file. Where hiding
+  one directory is not enough, the next refusal names another; where hiding every such
+  directory would not be, there is no hint. Every other command does its work whether or
+  not the paths fit.
 
 - **An end forced on git-dupe alone leaves Git running.** A terminal's Ctrl-C reaches
   git-dupe and its Git child together and ends both. A signal sent to the git-dupe
