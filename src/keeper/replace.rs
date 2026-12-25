@@ -1,4 +1,6 @@
-//! Whole-file replacement: the one way git-dupe writes a file of its own (G21, S1).
+//! Whole-file replacement: the one way git-dupe writes a file of its own (G21, S1). Beside
+//! it, a list Git reads from a file that is whole before Git starts, and has no name by then
+//! (`unnamed`).
 //!
 //! The new content goes to a fresh file inside the private Git directory, is given the
 //! original's permissions, and is renamed onto the destination, so that a kill leaves
@@ -7,7 +9,7 @@
 //! tried again over a bounded time (S22, E7).
 
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Write};
+use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -50,17 +52,30 @@ pub fn whole(
     replaced
 }
 
+/// A file holding `content`, to be read from its start, with no name in the private Git
+/// directory. The name goes before anything is written, so that nothing of the content is
+/// left once git-dupe and the Git that reads it have ended, however they end: a kill before
+/// that leaves an empty file, as `fresh` says.
+pub fn unnamed(private_directory: &Path, content: &[u8]) -> io::Result<File> {
+    let (path, mut file) = fresh(private_directory)?;
+    retried(|| fs::remove_file(&path), thread::sleep)?;
+    file.write_all(content)?;
+    file.rewind()?;
+    Ok(file)
+}
+
 /// `fresh` renamed onto `destination`, tried again while the destination is refused.
 fn renamed(fresh: &Path, destination: &Path) -> io::Result<()> {
     retried(|| fs::rename(fresh, destination), thread::sleep)
 }
 
-/// `attempt`, tried again after each of `DELAYS` where it fails with raw error 5 or 32,
-/// the eighth failure returned as it is and any other error at once. On Windows those are
-/// `ERROR_ACCESS_DENIED`, which a destination another process holds without delete sharing
-/// answers, as a read-only one does, and `ERROR_SHARING_VIOLATION`. On Linux and macOS they
-/// are other errors, which the same delays try again to the same failure. The lock can be
-/// held across this: no Git run falls inside it, a replacement starting no process (R10).
+/// `attempt`, a rename or a removal, tried again after each of `DELAYS` where it fails with
+/// raw error 5 or 32, the eighth failure returned as it is and any other error at once. On
+/// Windows those are `ERROR_ACCESS_DENIED`, which a destination another process holds
+/// without delete sharing answers, as a read-only one does, and `ERROR_SHARING_VIOLATION`.
+/// On Linux and macOS they are other errors, which the same delays try again to the same
+/// failure. The lock can be held across this: no Git run falls inside it, a replacement
+/// starting no process (R10).
 fn retried(
     mut attempt: impl FnMut() -> io::Result<()>,
     mut wait: impl FnMut(Duration),
@@ -74,14 +89,16 @@ fn retried(
     attempt()
 }
 
-/// A file made for this replacement under a name nothing in the private Git directory
-/// has, so that no file already there is written over or removed (R8). A kill before
-/// the rename leaves it there, inside the private Git directory.
+/// A file made for this replacement or list under a name nothing in the private Git
+/// directory has, so that no file already there is written over or removed (R8). A kill
+/// before the rename or the removal leaves it there, inside the private Git directory.
 fn fresh(private_directory: &Path) -> io::Result<(PathBuf, File)> {
     for attempt in 0..NAMES {
         let name = format!("git-dupe-{}-{attempt}.new", std::process::id());
         let path = private_directory.join(name);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
+        let mut options = OpenOptions::new();
+        // Read as well as written: `unnamed` hands the file on, with no name to open it by.
+        match options.read(true).write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),
             Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(cause) => return Err(cause),
@@ -151,6 +168,22 @@ mod tests {
         assert!(fs::symlink_metadata(&destination).unwrap().is_file());
         assert_eq!(fs::read(&destination).unwrap(), b"new\n");
         assert_eq!(fs::read(&target).unwrap(), b"target\n");
+    }
+
+    #[test]
+    fn an_unnamed_file_reads_whole_from_its_start_and_leaves_nothing() {
+        let scratch = Scratch::new("unnamed");
+        let private = scratch.0.join("private");
+        let content = b"a\0b\0".repeat(100_000);
+        let mut file = unnamed(&private, &content).unwrap();
+        assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
+        let mut read = Vec::new();
+        io::Read::read_to_end(&mut file, &mut read).unwrap();
+        assert!(read == content);
+
+        let missing = scratch.0.join("missing");
+        let cause = unnamed(&missing, &content).unwrap_err();
+        assert_eq!(cause.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

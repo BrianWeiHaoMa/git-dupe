@@ -8,9 +8,11 @@
 //!   and the private `check-ignore`; then hide-first, the only write of git-dupe's own;
 //!   then the runs. A question that fails ends the command with nothing written.
 //! - The runs capture no stream: their output, prompts (`-p`, `-e`), and exit status are
-//!   Git's. Every pathspec in them is git-dupe's, so they are marked as having their own
-//!   paths and no pathspec setting before `dupe` reaches them (G10, G19). Their command
-//!   word is the user's, so they carry `-c help.autocorrect=0` (`runner`).
+//!   Git's. `staging` makes them, and gives Git a list that does not fit on one command
+//!   line on standard input, but under `-p` and `-e` (G23). Every pathspec in them is
+//!   git-dupe's, so they are marked as having their own paths and no pathspec setting
+//!   before `dupe` reaches them (G10, G19). Their command word is the user's, so they carry
+//!   `-c help.autocorrect=0` (`runner`).
 //! - A directory to hide is hidden by `hide::hide_paths`, the one operation that hides a
 //!   path, which decides its refusals and prints its `hint:`.
 //! - With no operand and the all-flag clear the run is the user's words alone, and, where
@@ -27,6 +29,8 @@
 //!   comes after every run, the status Git's (F9); a question that fails gives no hint.
 //!   The forms' paths are not asked: the ignored ones lost their pathspec before the run.
 
+mod staging;
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -38,10 +42,10 @@ use crate::bytes;
 pub use crate::guards::add::Operand;
 use crate::guards::add::{self as decision, Found, Pathspecs, Scoped};
 use crate::guards::operand::{self, Cleaned};
-use crate::guards::pathspec;
 use crate::keeper::{self, Failed, GITDUPE};
 use crate::runner::locate::{Workspace, directory_at, present};
-use crate::runner::{End, Failure, Run, Word, records};
+use crate::runner::{End, Failure, Run, records};
+use staging::List;
 
 const DRY_RUN: Entry = Entry::both(b'n', "dry-run", Value::None);
 const PATCH: Entry = Entry::both(b'p', "patch", Value::None);
@@ -107,6 +111,10 @@ const NOT_ASKED: [&Entry; 8] = [
 /// (`G13`). `--chmod` is omitted because Git's `add --chmod` stages untracked files in
 /// every listed release.
 const TRACKED_ONLY: [&Entry; 5] = [&UPDATE, &PATCH, &EDIT, &REFRESH, &RENORMALIZE];
+
+/// Options under which Git's `add` asks the user, on their standard input or in their
+/// editor, and takes no list of pathspecs there (S4).
+const ASKS_THE_USER: [&Entry; 2] = [&PATCH, &EDIT];
 
 /// Whether the option words restrict `add` to already-tracked paths, so no unhidden
 /// directory operand is hidden first.
@@ -258,6 +266,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         .into_iter()
         .chain([b"-u".to_vec()])
         .collect();
+    let asks_the_user = ASKS_THE_USER.iter().any(|entry| read.spells(entry));
     let mut status = End::Code(0);
     // The first run made carries every literal operand.
     let mut literal_run = None;
@@ -265,7 +274,11 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         if paths.is_empty() {
             continue;
         }
-        match staging(workspace, options, paths, &pathspecs.exclusions) {
+        let list = List {
+            paths,
+            excluded: &pathspecs.exclusions,
+        };
+        match staging::run(workspace, options, &list, asks_the_user) {
             Ok(End::Code(code)) => {
                 literal_run.get_or_insert(code);
                 if status == End::Code(0) {
@@ -342,39 +355,6 @@ fn unchanged(workspace: &Workspace, words: &[Vec<u8>]) -> Outcome {
     {
         Ok(finished) => Outcome::Git(finished.end),
         Err(failure) => outcome::not_started(failure),
-    }
-}
-
-/// One `git add` with `options`, `--`, a pathspec per path, and an exclusion per
-/// excluded path, from the user's directory with every stream inherited.
-fn staging(
-    workspace: &Workspace,
-    options: Vec<Vec<u8>>,
-    paths: &[Vec<u8>],
-    excluded: &[Vec<u8>],
-) -> Result<End, Outcome> {
-    let mut words: Vec<Word> = vec!["add".into()];
-    words.extend(options.into_iter().map(Word::from));
-    words.push("--".into());
-    words.extend(
-        paths
-            .iter()
-            .map(|path| Word::naming(pathspec::top_literal(path), path)),
-    );
-    words.extend(
-        excluded
-            .iter()
-            .map(|path| Word::naming(pathspec::top_literal_exclude(path), path)),
-    );
-    let private = workspace.private_directory();
-    match Run::private(&private, workspace.root(), words)
-        .own_paths()
-        .users_command()
-        .start()
-    {
-        Ok(finished) => Ok(finished.end),
-        Err(Failure::TooLong) => Err(outcome::list_too_long(paths.len() + excluded.len())),
-        Err(failure) => Err(outcome::not_started(failure)),
     }
 }
 

@@ -98,6 +98,28 @@ fn tracked_by_both(output: &Output, path: &str) -> bool {
         .any(|line| line.starts_with(named.as_bytes()))
 }
 
+/// `add <form>`, a form that acts on every hidden path, after `hide scratch`; then the
+/// three undone, in the index and on disk.
+fn a_change_a_deletion_and_a_new_file_staged(
+    s: &Scenario,
+    notes: &Notes,
+    form: &str,
+    dupe: &mut impl FnMut(&[&str]) -> Output,
+) {
+    let Notes { root, files, .. } = notes;
+    write(root, &files[2], b"edited\n");
+    write(root, "scratch/new.md", b"new\n");
+    fs::remove_file(root.join(&files[5])).unwrap();
+    dupe(&["add", form]);
+    let staged = format!(
+        "M\0.gitdupe\0M\0{}\0D\0{}\0A\0scratch/new.md\0",
+        files[2], files[5]
+    );
+    assert_eq!(privately_staged(s, root), staged.as_bytes(), "{form}");
+    dupe(&["rm", "-qf", "--", "scratch/new.md"]);
+    dupe(&["restore", "-SW", "--", &files[2], &files[5]]);
+}
+
 /// `unhide notes`, then a day's commands, each held to what it does; what each said.
 fn walk(s: &Scenario, notes: &Notes) -> Vec<Said> {
     let Notes { root, files, .. } = notes;
@@ -135,6 +157,9 @@ fn walk(s: &Scenario, notes: &Notes) -> Vec<Said> {
 
     dupe(&["hide", "scratch"]);
     assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"scratch\n");
+    for form in [".", "-A"] {
+        a_change_a_deletion_and_a_new_file_staged(s, notes, form, &mut dupe);
+    }
     let released = dupe(&["rm", "-q", "--cached", "--", &files[3]]);
     let named = format!(
         "{} is no longer hidden and is visible to public Git",

@@ -4,11 +4,11 @@
 //! `git`, found on `PATH` as the caller's, is the only program it starts. A run is
 //! described before it starts: the repository it is made against, its directory, its
 //! words as bytes, whether its command word is the user's, which streams it captures, the
-//! bytes it is fed, whether its paths are git-dupe's own, and whether it reads the index
-//! the user's own command reads. Its environment is built by `environment` alone, never
-//! by a caller (G10), but for a variable one run sets over it for itself, by `variable`:
-//! `GIT_GRAFT_FILE` on the `rev-list` that `detach` decides by, and on no other run
-//! (`Composition/Runner`, `Holds/G3`).
+//! bytes it is fed or the file it reads, whether its paths are git-dupe's own, and whether
+//! it reads the index the user's own command reads. Its environment is built by
+//! `environment` alone, never by a caller (G10), but for a variable one run sets over it
+//! for itself, by `variable`: `GIT_GRAFT_FILE` on the `rev-list` that `detach` decides by,
+//! and on no other run (`Composition/Runner`, `Holds/G3`).
 //!
 //! A run whose command word is the user's carries `-c help.autocorrect=0` before that
 //! word, written by `arguments` and nowhere else, so that a word Git does not know is
@@ -43,6 +43,7 @@ pub mod locate;
 pub mod records;
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -176,6 +177,12 @@ pub fn carry_prefix<W: Into<Word>>(prefix: impl IntoIterator<Item = W>) {
     );
 }
 
+/// What a run reads on standard input in place of the user's.
+enum Input {
+    Fed(Vec<u8>),
+    File(File),
+}
+
 /// One run of `git`, not yet started.
 pub struct Run<'r> {
     against: Against<'r>,
@@ -184,7 +191,7 @@ pub struct Run<'r> {
     directory: Option<&'r Path>,
     capture_output: bool,
     capture_errors: bool,
-    input: Option<Vec<u8>>,
+    input: Option<Input>,
     own_paths: bool,
     users_command: bool,
     users_index: bool,
@@ -266,9 +273,18 @@ impl<'r> Run<'r> {
 
     /// Bytes for standard input, written while the output is read, so that a list larger
     /// than a pipe's buffer cannot stall the run. Without them standard input is
-    /// inherited.
+    /// inherited. Where git-dupe is killed alone, Git takes what was written so far for the
+    /// whole, so that a run to which a shorter list may mean more reads a file instead
+    /// (`reading`).
     pub fn feed(mut self, input: Vec<u8>) -> Self {
-        self.input = Some(input);
+        self.input = Some(Input::Fed(input));
+        self
+    }
+
+    /// `file` for standard input, from where it stands: an input that is whole before Git
+    /// starts, however git-dupe ends.
+    pub fn reading(mut self, file: File) -> Self {
+        self.input = Some(Input::File(file));
         self
     }
 
@@ -357,7 +373,7 @@ impl<'r> Run<'r> {
         command
             .envs(changes.set)
             .envs(variables)
-            .stdin(piped(self.input.is_some()))
+            .stdin(piped(matches!(self.input, Some(Input::Fed(_)))))
             .stdout(piped(self.capture_output))
             .stderr(piped(self.capture_errors));
         if let Some(directory) = self.directory {
@@ -368,9 +384,18 @@ impl<'r> Run<'r> {
 
     /// Runs it to its end.
     pub fn start(self) -> Result<Finished, Failure> {
-        let mut child = self.command()?.spawn().map_err(spawn_failure)?;
-        let feeder = match (self.input, child.stdin.take()) {
-            (Some(input), Some(mut stdin)) => Some(thread::spawn(move || stdin.write_all(&input))),
+        let mut command = self.command()?;
+        let fed = match self.input {
+            Some(Input::Fed(bytes)) => Some(bytes),
+            Some(Input::File(file)) => {
+                command.stdin(file);
+                None
+            }
+            None => None,
+        };
+        let mut child = command.spawn().map_err(spawn_failure)?;
+        let feeder = match (fed, child.stdin.take()) {
+            (Some(bytes), Some(mut stdin)) => Some(thread::spawn(move || stdin.write_all(&bytes))),
             _ => None,
         };
         let output = child.wait_with_output().map_err(Failure::Other)?;

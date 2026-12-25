@@ -33,6 +33,7 @@
 //! - Every file the keeper writes is written to a fresh file inside the private Git
 //!   directory and renamed into place (G21, `Foundations/Storage`); `replace_whole` is that
 //!   one way for the attachment's write of the private repository's `info/attributes` too.
+//!   `unnamed_file` is no such file: a list for one Git run, its name gone before the run.
 
 mod edit;
 mod exposure;
@@ -62,6 +63,6 @@ pub use listing::{
 };
 pub use region::{NotDeleted, StartingRegion, beyond_a_link as region_beyond_a_link, start};
 pub use remove::{RegionKept, remove};
-pub use replace::whole as replace_whole;
+pub use replace::{unnamed as unnamed_file, whole as replace_whole};
 pub use rule::of as rule;
 pub use settle::settle;

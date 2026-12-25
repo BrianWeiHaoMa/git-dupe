@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::harness::{
-    End, Output, Runs, Scenario, command_line_limit, daily_edited, holds, lines_in_order, names,
-    names_number, names_the_route_to_private, private_add, private_commit, region_rules,
+    End, Output, Runs, Scenario, daily_edited, holds, lines_in_order, long_named, names,
+    names_number, names_the_route_to_private, past_one_command_line, private_add, private_commit,
     run_traced, symlink, under_each_release, write,
 };
 
@@ -216,41 +216,42 @@ fn a_directory_operand_stages_beside_a_skipped_path_the_project_ignores() {
     });
 }
 
+/// The publicly tracked paths below a hidden directory are too many for one command line, the
+/// hidden paths few: each is left unstaged, whatever form reached it, and what is private
+/// beside them is staged.
 #[test]
-fn exclusions_over_arg_max_refuse_with_the_carried_count_and_preserve_the_index() {
+fn exclusions_over_one_command_line_keep_every_skipped_path_unstaged() {
     under_each_release(|s| {
-        let limit = command_line_limit();
-        let count = limit / 128 + 1;
         let dir = daily_edited(s, "too-long");
         write(&dir, ".gitdupe", b"notes\n.vscode\nvendor\n");
-        for index in 0..count {
-            write(
-                &dir,
-                &format!("vendor/file-{index:016}-{}", "x".repeat(128)),
-                b"public\n",
-            );
+        let skipped = long_named("vendor", past_one_command_line());
+        for path in &skipped {
+            write(&dir, path, b"public\n");
         }
         s.git(["add", "-f", "--", "vendor"]).from(&dir).succeeds();
-        // Settle before measuring the index and scope; it does not stage the listing.
-        s.git(["dupe", "status", "--porcelain", "notes"])
-            .from(&dir)
-            .succeeds();
-        let scope = region_rules(&dir);
-        // These two ignored, privately tracked scope paths move to the second (-u) run.
-        let kept = scope
-            .iter()
-            .filter(|path| ![b"/.env.local".as_slice(), b"/.vscode"].contains(&path.as_slice()))
-            .count();
-        let index = fs::read(dir.join(".git/dupe/index")).unwrap();
-        let (output, runs) = run_traced(
-            s.git(["dupe", "add", "."]).from(&dir),
-            &s.dir().join("too-long-trace"),
-        );
-        assert_eq!(output.end, End::Code(128), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        names_number(output.only_line("fatal"), kept + count);
-        assert_eq!(runs.of("add"), 0, "{runs:?}");
-        assert_eq!(fs::read(dir.join(".git/dupe/index")).unwrap(), index);
+        s.commit_public(&dir);
+        write(&dir, "vendor/mine.md", b"private\n");
+        for words in [
+            &["dupe", "add", "."][..],
+            &["dupe", "add", "-A"],
+            &["dupe", "add", "-f", "."],
+            &["dupe", "add", "vendor/"],
+        ] {
+            let trace = s.dir().join("too-long-trace");
+            let (output, runs) = run_traced(s.git(words).from(&dir), &trace);
+            assert_eq!(output.end, End::Code(0), "{words:?}: {output:?}");
+            names_number(output.only_line("warning"), skipped.len());
+            assert!(runs.of("add") <= 2, "{words:?}: {runs:?}");
+            staged_blob(s, &dir, "vendor/mine.md", b"private\n");
+            let vendor = s.private(&dir).git(["ls-files", "-z", "vendor"]).succeeds();
+            assert_eq!(vendor.stdout, b"vendor/mine.md\0", "{words:?}");
+            // Privately tracked and ignored by the project: under `.` and `-A`, the one path
+            // of a second run.
+            let edited = !words.contains(&"vendor/");
+            let environment: &[u8] = if edited { b"changed\n" } else { b"private\n" };
+            staged_blob(s, &dir, ".env.local", environment);
+            s.private(&dir).git(["reset", "-q"]).succeeds();
+        }
     });
 }
 

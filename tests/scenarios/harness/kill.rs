@@ -33,8 +33,9 @@
 //!
 //! The same forwarder can select a run by its argument prefix and public/private
 //! environment, to fail it, truncate its real answer, answer it with bytes of its own as
-//! another release would, observe bytes before it starts, or pause it. A pause has a bounded wait and its process group is cleaned up even
-//! when the scenario fails; no product hook or second forwarding script is needed.
+//! another release would, observe bytes before it starts, pause it, or kill git-dupe alone
+//! and let the run go on. A pause has a bounded wait and its process group is cleaned up
+//! even when the scenario fails; no product hook or second forwarding script is needed.
 
 use std::cell::Cell;
 use std::ffi::OsString;
@@ -127,6 +128,15 @@ if [ -f "$control/selection" ]; then
             pause)
                 n=0
                 while [ ! -f "$control/released" ]; do
+                    [ "$n" -lt 3000 ] || exit 125
+                    sleep 0.01
+                    n=$((n + 1))
+                done
+                ;;
+            orphan)
+                kill -KILL "$PPID"
+                n=0
+                while kill -0 "$PPID" 2>/dev/null; do
                     [ "$n" -lt 3000 ] || exit 125
                     sleep 0.01
                     n=$((n + 1))
@@ -412,6 +422,9 @@ pub enum ForwardEffect {
     /// The run prints these bytes on its standard output and exits 0, Git never running:
     /// an answer of another release's.
     Print(Vec<u8>),
+    /// git-dupe alone is killed as the run starts, and Git runs once git-dupe has ended,
+    /// before it has read any of its input (the eighth limit).
+    Orphan,
 }
 
 /// A command using the kill harness's one forwarder, selected by arguments and scope.
@@ -449,6 +462,7 @@ impl Scenario {
                 fs::write(killing.control.join("printed"), bytes).unwrap();
                 "print".into()
             }
+            ForwardEffect::Orphan => "orphan".into(),
         };
         fs::write(killing.control.join("effect"), effect).unwrap();
         Forwarded { killing }

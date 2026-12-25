@@ -279,6 +279,7 @@ impl Run {
             "truncate" => self.truncated(),
             "print" => self.printed(),
             "pause" => self.paused(),
+            "orphan" => kill(parent().0),
             _ => {}
         }
     }
