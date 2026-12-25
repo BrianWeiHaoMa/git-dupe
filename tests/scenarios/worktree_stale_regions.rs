@@ -351,22 +351,24 @@ fn interrupted_linked_detach_is_not_restored_and_finishes_without_an_own_region(
             &s.dir().join("detach-trace"),
         );
         assert_eq!(output.end, End::Code(0), "{output:?}");
-        // The public listing follows the region's deletion and precedes removal of the
-        // private repository (Composition/Keeper Remove). The first listing is private.
+        // The question alone follows the region's deletion and precedes removal of the
+        // private repository; both listings, the private one and the public one, come
+        // before the deletion.
         let own = runs.own();
-        let listing = own
+        let question = own
             .commands()
             .iter()
-            .rposition(|word| *word == b"ls-files")
+            .rposition(|word| *word == b"check-ignore")
             .unwrap()
             + 1;
+        assert_eq!(own.count(), question);
         assert_eq!(own.of("ls-files"), 2);
         for stale_main in [false, true] {
             let f = Regions::ordinary(s, &format!("interrupted-detach-{stale_main}"));
             let leaving = &f.worktrees[1];
             let whole = Tree::of(&leaving.private_directory());
             s.killing(&format!("kill-detach-{stale_main}"), &["detach", "--force"])
-                .killed(&leaving.root, Point::BeforeRun(listing));
+                .killed(&leaving.root, Point::BeforeRun(question));
             assert!(leaving.region().is_none());
             assert!(leaving.private_directory().is_dir());
             unchanged(&whole, &leaving.private_directory());

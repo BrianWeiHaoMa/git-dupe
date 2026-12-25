@@ -21,8 +21,9 @@
 //! which refuse every leading `:` (G11), use `literal` and `resolve`.
 //!
 //! The ancestor relation between root-relative paths is here too, and written nowhere
-//! else: `ancestors` and `at_or_below`, and over a set of paths `any_at_or_below` and
-//! `any_below`, are every test of whether a path lies at, below, or above another (R9).
+//! else: `ancestors` and `at_or_below`, and over a set of paths `at_or_below_any`,
+//! `any_at_or_below`, and `any_below`, are every test of whether a path lies at, below, or
+//! above another (R9).
 //! They take paths as they cross a boundary, clean, without a leading or trailing slash,
 //! the root being the empty path, and compare whole components of the bytes as given:
 //! nothing is normalized and the filesystem is never asked. The root is an ancestor of
@@ -251,6 +252,11 @@ pub fn ancestors(path: &[u8]) -> impl Iterator<Item = &[u8]> {
 pub fn at_or_below(path: &[u8], ancestor: &[u8]) -> bool {
     path.strip_prefix(ancestor)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+}
+
+/// Whether `path` is one of `paths` or lies below one.
+pub fn at_or_below_any(path: &[u8], paths: &BTreeSet<Vec<u8>>) -> bool {
+    paths.contains(path) || ancestors(path).any(|above| paths.contains(above))
 }
 
 /// Whether one of `paths` is `ancestor` or lies below it.

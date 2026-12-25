@@ -17,7 +17,10 @@
 //! 3. The hidden paths: `.gitdupe` and the private listing. Under `--force` a listing that
 //!    fails other than by a signal leaves them to the keeper's `remove`, from `.gitdupe` on
 //!    disk and the region; without it, it refuses as step 2 does.
-//! 4. and 5. The keeper's `remove` deletes the region and asks what public Git now sees.
+//! 4. and 5. The keeper's `remove` lists what public Git tracks under the hidden paths,
+//!    deletes the region, and asks what public Git now sees. A listing killed by a signal
+//!    ends the command with 128 plus its number, and one that fits on no command line
+//!    refuses, each with nothing changed.
 //! 6. The caller writes the warnings, while the private index still stands, so that a kill
 //!    in the removal cannot leave the privately tracked files named nowhere.
 //! 7. `Leaving::remove` removes this worktree's private repository, the one deletion
@@ -30,7 +33,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::step;
-use crate::keeper::{self, Answered, Failed, NotDeleted};
+use crate::keeper::{self, Answered, Failed, NotDeleted, RegionKept};
 use crate::runner::locate::Workspace;
 use crate::runner::{End, Run};
 
@@ -48,8 +51,9 @@ pub enum NotDetached {
     /// A run that decides, or the private listing, failed: the private repository cannot
     /// be read. Git's message, where it gave one, is already on standard error.
     Unreadable(Failed),
-    /// A run was killed by a signal, and the command ends as it did.
-    Killed(Failed),
+    /// A run was killed by a signal, or the public listing fits on no command line, and the
+    /// command ends as that says. Nothing has changed.
+    Stopped(Failed),
     /// The region could not be deleted, and stands as it was.
     NotDeleted(NotDeleted),
 }
@@ -86,12 +90,17 @@ pub fn detach(workspace: &Workspace, force: bool) -> Result<Leaving, NotDetached
     }
     let (hidden, unlisted) = match keeper::hidden(workspace) {
         Ok(hidden) => (Some(hidden), None),
-        Err(failed @ Failed::Exited(End::Signal(_))) => return Err(NotDetached::Killed(failed)),
+        Err(failed @ Failed::Exited(End::Signal(_))) => return Err(NotDetached::Stopped(failed)),
         Err(failed) if force => (None, Some(failed)),
         Err(failed) => return Err(NotDetached::Unreadable(failed)),
     };
-    let removed = keeper::remove(workspace, hidden.as_ref().map(|hidden| &hidden.paths))
-        .map_err(NotDetached::NotDeleted)?;
+    let removed =
+        keeper::remove(workspace, hidden.as_ref().map(|hidden| &hidden.paths)).map_err(|kept| {
+            match kept {
+                RegionKept::Listing(failed) => NotDetached::Stopped(failed),
+                RegionKept::Deletion(not_deleted) => NotDetached::NotDeleted(not_deleted),
+            }
+        })?;
     Ok(Leaving {
         unlisted,
         removed,
@@ -182,7 +191,7 @@ fn decide(workspace: &Workspace) -> Result<(), NotDetached> {
 /// read.
 fn unreadable(failed: Failed) -> NotDetached {
     match failed {
-        Failed::Exited(End::Signal(_)) => NotDetached::Killed(failed),
+        Failed::Exited(End::Signal(_)) => NotDetached::Stopped(failed),
         failed => NotDetached::Unreadable(failed),
     }
 }

@@ -369,7 +369,7 @@ fn every_literal_rule_ignores_its_path_and_leaves_its_sibling_visible() {
 }
 
 #[test]
-fn an_argument_list_over_arg_max_is_refused_with_its_count_after_replacing_the_region() {
+fn a_list_over_arg_max_replaces_the_region_and_leaves_the_command_its_own_end() {
     under_each_release(|s| {
         let limit = command_line_limit();
         // Each distinct path has at least 128 bytes, so the path bytes alone exceed ARG_MAX.
@@ -387,21 +387,10 @@ fn an_argument_list_over_arg_max_is_refused_with_its_count_after_replacing_the_r
                 .private(&dir)
                 .git(["ls-files", "--stage", "-z"])
                 .succeeds();
-            let output = s.git(["dupe", "stash", "-u"]).from(&from).run();
-            assert_eq!(output.end, End::Code(128), "{output:?}");
+            // The one refusal is the stash's own: settle's list, however long, adds none.
+            let output = settled_by_stash_refusal(s, &from);
             assert!(output.stdout.is_empty(), "{output:?}");
-            let fatal = output.lines("fatal");
-            assert_eq!(fatal.len(), 2, "{output:?}");
-            assert_eq!(fatal[0], stash_untracked_line(s));
-            assert!(
-                output.stderr.starts_with(
-                    &[b"fatal: ".as_slice(), &stash_untracked_line(s), b"\n"].concat()
-                ),
-                "{output:?}"
-            );
-            names_number(fatal[1], count + 1);
             assert!(output.lines("warning").is_empty(), "{output:?}");
-            // Composition/Keeper: the public listing is refused after replacement.
             let mut expected = before;
             expected.extend_from_slice(b"# BEGIN git-dupe\n/.gitdupe\n");
             for path in listed

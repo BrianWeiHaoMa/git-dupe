@@ -393,6 +393,11 @@ fn a_set_holds_a_path_at_or_below_another_by_whole_components() {
     assert!(!any_at_or_below(&paths, b"notes/a/b/c"));
     assert!(!any_at_or_below(&paths, b"note"));
     assert!(!any_at_or_below(&paths, b""));
+    assert!(at_or_below_any(b"notes/a/b", &paths));
+    assert!(at_or_below_any(b"notes/a/b/c/d", &paths));
+    assert!(!at_or_below_any(b"notes/a", &paths));
+    assert!(!at_or_below_any(b"notes/a/bc", &paths));
+    assert!(!at_or_below_any(b"notes.d2/x", &paths));
     // Below excludes the path itself.
     assert!(any_below(&paths, b"notes/a"));
     assert!(!any_below(&paths, b"notes/a/b"));

@@ -17,7 +17,8 @@
 //! not stand writes only a stale region's removal: nothing where there is no
 //! `.git/info`, no file, a dangling link at it, or a link at `.git/info` through which no
 //! such region is read. An exclude file that cannot be read holds no region for `start`;
-//! the deletion refuses it instead, because `detach` succeeds only once no region stands.
+//! the deletion, and the reading `detach` makes before it (`before_deletion`), refuse it
+//! instead, because `detach` succeeds only once no region stands.
 //!
 //! The same read gives every other worktree's region, by `sections`' one reading of the
 //! bounds. One whose worktree holds no private repository — its private Git directory,
@@ -74,6 +75,19 @@ pub fn start(workspace: &Workspace) -> StartingRegion {
     let bytes = fs::read(exclude_file(workspace)).unwrap_or_default();
     let paths = sections::split(&bytes, own(workspace)).paths();
     StartingRegion { paths }
+}
+
+/// The paths of the region as it stands, read without the lock, for what `detach` asks
+/// before it deletes the region: `delete` reads the file again to write it (R10). A file
+/// that cannot be read is the deletion's own refusal, made before anything is asked, and
+/// never a region that holds no path.
+pub fn before_deletion(workspace: &Workspace) -> Result<Vec<Vec<u8>>, NotDeleted> {
+    let file = exclude_file(workspace);
+    match fs::read(&file) {
+        Ok(bytes) => Ok(sections::split(&bytes, own(workspace)).paths()),
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(cause) => Err(NotDeleted::Failed { file, cause }),
+    }
 }
 
 /// `.git/info` where it is a symbolic link by `lstat` and the file read through it holds
@@ -174,7 +188,8 @@ pub enum NotDeleted {
     /// The exclude file could not be looked at or read, or the fresh file could not be
     /// written or renamed over it.
     Failed { file: PathBuf, cause: io::Error },
-    /// The lock on the lock file, at this path, could not be taken: nothing was looked at.
+    /// The lock on the lock file, at this path, could not be taken: the deletion looked at
+    /// nothing.
     NotLocked { file: PathBuf, cause: io::Error },
 }
 

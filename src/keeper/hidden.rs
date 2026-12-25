@@ -55,8 +55,7 @@ impl HiddenPaths {
 
     /// Whether `path` is hidden: a hidden path, or below one.
     pub fn hides(&self, path: &[u8]) -> bool {
-        self.hidden.contains(path)
-            || operand::ancestors(path).any(|above| self.hidden.contains(above))
+        operand::at_or_below_any(path, &self.hidden)
     }
 
     /// Whether a command line can carry the hidden `path`.

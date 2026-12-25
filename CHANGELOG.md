@@ -8,6 +8,19 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+### Fixed
+
+- A command whose own work is done no longer exits 128 because the hidden paths do not
+  fit on one Git command line, as after `git dupe unhide <dir>` where the directory holds
+  thousands of privately tracked files (a few hundred on Windows): `unhide`, `hide`,
+  `commit`, `log`, `diff`, `push`, `mv`, `restore`, `rm`, `add <file>`, `init`,
+  `git dupe git …` and the rest end with their own status and warnings, `clone` writes
+  its files, and `detach` completes. `status`, `add .`, `add -A`, and `clean` give Git a
+  list of their own, and still refuse one that does not fit.
+- `git dupe detach` now asks what the project's Git tracks before it deletes the exclude
+  rules, so that a `detach` stopped there leaves the rules and the private repository as
+  they were, where it used to leave private files visible to `git add -A`.
+
 ## [0.6.1] - 2026-12-12
 
 ### Added

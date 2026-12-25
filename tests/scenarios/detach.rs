@@ -1,13 +1,13 @@
 //! What `git dupe detach` leaves, its warnings, its words, and attaching again (G3).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::harness::{
-    End, Output, Scenario, Transfer, Tree, as_git_spells, changed_since, command_line_limit,
-    daily_warnings, detached, holds, locate_words, mode_is, name, names, names_path, now_visible,
-    permissions, private_add, private_commit, public_git, region, region_rules, run_traced,
-    symlink, unchanged, under_each_release, warnings, write, write_executable,
+    End, Output, SIGTERM, Scenario, Transfer, Tree, as_git_spells, changed_since,
+    command_line_limit, daily_warnings, detached, holds, locate_words, mode_is, names, names_path,
+    now_visible, permissions, private_add, private_commit, public_git, region, region_rules,
+    run_traced, signalled_git, symlink, unchanged, under_each_release, warnings, write,
 };
 
 const USER_BEFORE: &[u8] = b"# developer before\r\n*.o\n# caf\xe9\n";
@@ -328,39 +328,13 @@ fn force_removes_modified_stashed_and_unpushed_history_but_keeps_disk_bytes() {
     });
 }
 
-/// A control directory for `GIT_EXEC_PATH` whose `git`, which git-dupe finds first there,
-/// kills its own run with `SIGTERM` when its words hold `check-ignore`, and otherwise
-/// runs the release's `git` from the release's own exec path.
-fn killing_check_ignore(s: &Scenario) -> PathBuf {
-    let exec_path = s.git(["--exec-path"]).succeeds();
-    let release = PathBuf::from(name(exec_path.stdout.trim_ascii_end())).join("git");
-    let control = s.dir().join("killing-check-ignore");
-    fs::create_dir(&control).unwrap();
-    fs::write(
-        control.join("release"),
-        [as_git_spells(&release).as_bytes(), b"\n"].concat(),
-    )
-    .unwrap();
-    write_executable(
-        s,
-        &control.join("git"),
-        b"#!/bin/sh\n\
-         unset GIT_EXEC_PATH\n\
-         for word; do\n    [ \"$word\" = check-ignore ] && kill -TERM $$\ndone\n\
-         read -r release < \"${0%/*}/release\"\n\
-         exec \"$release\" \"$@\"\n",
-    );
-    control
-}
-
 #[test]
 fn a_question_killed_by_a_signal_ends_detach_attached_and_force_completes_it() {
-    const SIGTERM: i32 = 15;
     under_each_release(|s| {
         if !s.child_signals("detach") {
             return;
         }
-        let control = killing_check_ignore(s);
+        let control = signalled_git(s, "check-ignore");
         let commands: [(&str, &[&str]); 2] = [
             ("signalled", &["dupe", "detach"]),
             ("signalled-force", &["dupe", "detach", "--force"]),

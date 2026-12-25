@@ -132,7 +132,7 @@ fn refuse(not_detached: NotDetached) -> Outcome {
               'git dupe detach --force' to remove it",
         ]
         .concat(),
-        NotDetached::Killed(failed) => return outcome::failed(failed),
+        NotDetached::Stopped(failed) => return outcome::failed(failed),
         NotDetached::NotDeleted(not_deleted) => region_stands(not_deleted),
     };
     outcome::refuse(&line)
@@ -195,6 +195,7 @@ fn beyond_a_link(link: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keeper::RegionKept;
 
     fn words(words: &[&str]) -> Vec<Vec<u8>> {
         words.iter().map(|word| word.as_bytes().to_vec()).collect()
@@ -237,7 +238,7 @@ mod tests {
         // file.
         let root = std::env::temp_dir().join(format!("git-dupe-unlocked-{}", std::process::id()));
         let workspace = Workspace::at_root(&root);
-        let Err(not_deleted) = crate::keeper::remove(&workspace, None) else {
+        let Err(RegionKept::Deletion(not_deleted)) = crate::keeper::remove(&workspace, None) else {
             panic!("the region was deleted without its lock");
         };
         let line = region_stands(not_deleted);

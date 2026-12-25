@@ -15,6 +15,7 @@ mod files;
 mod fresh;
 mod front;
 mod kill;
+mod long_named;
 mod man;
 mod output;
 mod platform;
@@ -29,6 +30,7 @@ mod repository;
 mod running;
 mod scenario;
 mod sha256;
+mod signalled_git;
 mod stash;
 mod static_linking;
 mod sweep;
@@ -64,6 +66,7 @@ pub use files::{
 pub use fresh::FreshDirectory;
 pub use front::{general_text, usage_line};
 pub use kill::{ForwardEffect, Point};
+pub use long_named::{long_named, past_one_command_line};
 pub use man::{
     TERMINAL, asking_for_the_page, command_lines, every_text_shown,
     holds_a_line_of_the_general_text, lines_of, manpage, page_texts_present, shown_by_man,
@@ -97,6 +100,7 @@ pub use remotes::{
 pub use repository::locate_words;
 pub use scenario::{Git, Scenario, report, under_each_release};
 pub use sha256::hex_digest;
+pub use signalled_git::{SIGTERM, signalled_git};
 pub use stash::{refused_stash_untracked, stash_refusal_first, stash_untracked_line};
 pub use static_linking::{RunTimeNeeds, run_time_needs};
 pub use sweep::{GITDUPE, Killed, Sweep, Version, copied, files, lived_in, outside};

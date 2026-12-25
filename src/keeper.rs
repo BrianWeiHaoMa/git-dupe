@@ -19,7 +19,8 @@
 //!   leading or trailing slash.
 //! - Every Git run is one `ls-files`, `diff --cached`, `cat-file`, `check-ignore`, or
 //!   `add` over a whole list, never one per path (G22, R4); a list is never shortened to
-//!   fit (G23).
+//!   fit (G23): where the public listing's does not, that one run lists the whole index,
+//!   and `listing` keeps what lies at or below the query.
 //! - `rule` is the one rule form of a path, the region's and the patterns of `clean`
 //!   alike (`Composition/Keeper`), and `publicly_ignored` / `publicly_ignored_in_the_users_index`
 //!   are the ignore questions asked for `clean`: neither is written a second way elsewhere.
@@ -55,11 +56,12 @@ pub use exposure::{
 pub use failed::Failed;
 pub use gitdupe::{NAME as GITDUPE, listed_paths};
 pub use listing::{
-    PublicStaged, public as publicly_tracked, public_staged as publicly_tracked_staged,
-    staged_deletions, users_index as tracked_in_the_users_index,
+    PublicStaged, public as publicly_tracked, public_for_a_hint as publicly_tracked_for_a_hint,
+    public_staged as publicly_tracked_staged, staged_deletions,
+    users_index as tracked_in_the_users_index,
 };
 pub use region::{NotDeleted, StartingRegion, beyond_a_link as region_beyond_a_link, start};
-pub use remove::remove;
+pub use remove::{RegionKept, remove};
 pub use replace::whole as replace_whole;
 pub use rule::of as rule;
 pub use settle::settle;

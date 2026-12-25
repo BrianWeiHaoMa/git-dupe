@@ -97,7 +97,7 @@ pub fn after(then: Then, ended: &Outcome, workspace: &Workspace) {
         .iter()
         .flat_map(|moved| [moved.from.clone(), moved.to.clone()])
         .collect();
-    let Ok(tracked) = keeper::publicly_tracked(workspace, &places) else {
+    let Ok(tracked) = keeper::publicly_tracked_for_a_hint(workspace, &places) else {
         return;
     };
     let at_old = moved.iter().any(|moved| {

@@ -99,6 +99,8 @@ fn a_deletion_that_cannot_write_leaves_the_region_and_one_that_finds_none_writes
     }
     assert_eq!(fs::read(&exclude).unwrap(), file);
     assert!(scratch.lock_is_free());
+    let before = before_deletion(&workspace).ok();
+    assert_eq!(before, Some(paths(&[b".gitdupe", b"notes"])));
 
     fs::create_dir(scratch.0.join(".git/dupe")).unwrap();
     let Ok(found) = delete(&workspace) else {
@@ -118,10 +120,15 @@ fn a_deletion_that_cannot_write_leaves_the_region_and_one_that_finds_none_writes
     // A file that cannot be read may hold a region: the deletion refuses it.
     fs::remove_file(&exclude).unwrap();
     fs::create_dir(&exclude).unwrap();
+    match before_deletion(&workspace) {
+        Err(NotDeleted::Failed { file: named, .. }) => assert_eq!(named, exclude),
+        _ => panic!("a file that cannot be read was taken to hold no region"),
+    }
     assert!(matches!(delete(&workspace), Err(NotDeleted::Failed { .. })));
     assert!(exclude.is_dir());
     assert!(scratch.lock_is_free());
     fs::remove_dir_all(scratch.info()).unwrap();
+    assert_eq!(before_deletion(&workspace).ok(), Some(Vec::new()));
     assert!(delete(&workspace).is_ok());
     assert!(!scratch.info().exists());
     assert!(scratch.lock_is_free());

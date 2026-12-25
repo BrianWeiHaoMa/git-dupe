@@ -289,6 +289,15 @@ impl Event {
                 if *scope == private && words.starts_with("ls-files ")
         )
     }
+
+    /// Whether this is the start of the `check-ignore` that asks public Git what it sees.
+    pub(super) fn question(&self) -> bool {
+        matches!(
+            self,
+            Event::Started { private: false, words, .. }
+                if words.starts_with("check-ignore ")
+        )
+    }
 }
 
 /// What the harness found as a run started.

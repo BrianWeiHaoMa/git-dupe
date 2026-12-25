@@ -13,11 +13,14 @@ use std::collections::BTreeSet;
 
 /// The paths of a `-z` listing: NUL-terminated, each once.
 pub fn paths(listing: &[u8]) -> BTreeSet<Vec<u8>> {
+    each_path(listing).map(<[u8]>::to_vec).collect()
+}
+
+/// The paths of a `-z` listing in Git's order, an unmerged one as often as Git names it.
+pub fn each_path(listing: &[u8]) -> impl Iterator<Item = &[u8]> {
     listing
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect()
 }
 
 /// One entry of `ls-files --stage -z --full-name`: `<mode> <oid> <stage>\t<path>\0`.

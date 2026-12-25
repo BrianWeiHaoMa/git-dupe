@@ -6,7 +6,7 @@ use std::fs;
 
 use crate::harness::{
     End, ForwardEffect, Output, Point, Scenario, Tree, Worktree, command_line_limit, holds, names,
-    names_number, now_visible, records, set_mode, unchanged, under_each_release, warnings, write,
+    now_visible, records, set_mode, unchanged, under_each_release, warnings, write,
 };
 
 struct Attached {
@@ -91,6 +91,15 @@ fn attached(s: &Scenario, name: &str) -> Attached {
         main,
         linked,
     }
+}
+
+/// Has public Git track the linked worktree's `docs/a.md`, which both repositories then
+/// track and which lies below the main worktree's `docs`: public Git sees it, though the
+/// main region's rule matches it.
+fn track_publicly(s: &Scenario, fixture: &Attached) {
+    s.git(["add", "-f", "--", "docs/a.md"])
+        .from(&fixture.linked.root)
+        .succeeds();
 }
 
 fn attributed(path: &str) -> Vec<u8> {
@@ -206,15 +215,8 @@ fn foreign_detach_with_corrupt_index_attributes_disk_and_region_paths() {
 #[test]
 fn foreign_detach_with_a_failed_public_listing_names_no_path_as_hidden_elsewhere() {
     under_each_release(|s| {
-        // `docs/a.md` is tracked by both repositories here and lies below the main
-        // worktree's `docs`: public Git sees it, though the main region's rule matches it.
-        let track_publicly = |fixture: &Attached| {
-            s.git(["add", "-f", "--", "docs/a.md"])
-                .from(&fixture.linked.root)
-                .succeeds();
-        };
         let listed = attached(s, "listed");
-        track_publicly(&listed);
+        track_publicly(s, &listed);
         let output = s
             .git(["dupe", "detach", "--force"])
             .from(&listed.linked.root)
@@ -233,40 +235,45 @@ fn foreign_detach_with_a_failed_public_listing_names_no_path_as_hidden_elsewhere
 
         // Without the listing, whether public Git tracks a path is not known, so no path is
         // named as one it ignores because another worktree hides it (G3, G7, G25).
-        let unlisted = attached(s, "unlisted");
-        track_publicly(&unlisted);
-        let wt = &unlisted.linked;
-        let files = Tree::of(&wt.root);
-        let forwarded = s.forwarded(
-            "listing-control",
-            &["detach", "--force"],
-            false,
-            &["ls-files", "-z", "--full-name", "--"],
-            ForwardEffect::Exit(71),
-        );
-        let output = forwarded.run(&wt.root);
-        assert_eq!(output.end, End::Code(0), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        warnings(
-            &output,
-            vec![
-                b"cannot list what public Git tracks under the hidden paths (git exited with \
-                  71); a path it tracks is visible to it and may not be named, and none is \
-                  named as hidden by another worktree"
-                    .to_vec(),
-                now_visible("notes-old"),
-                now_visible("tracked"),
-            ],
-        );
-        unlisted.detached();
-        unchanged(&files, &wt.root);
+        for status in [1, 71] {
+            let unlisted = attached(s, &format!("unlisted-{status}"));
+            track_publicly(s, &unlisted);
+            let wt = &unlisted.linked;
+            let files = Tree::of(&wt.root);
+            let forwarded = s.forwarded(
+                &format!("listing-control-{status}"),
+                &["detach", "--force"],
+                false,
+                &["ls-files", "-z", "--full-name", "--"],
+                ForwardEffect::Exit(status),
+            );
+            let output = forwarded.run(&wt.root);
+            assert_eq!(output.end, End::Code(0), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let not_listed = format!(
+                "cannot list what public Git tracks under the hidden paths (git exited with \
+                 {status}); a path it tracks is visible to it and may not be named, and none is \
+                 named as hidden by another worktree"
+            );
+            warnings(
+                &output,
+                vec![
+                    not_listed.into_bytes(),
+                    now_visible("notes-old"),
+                    now_visible("tracked"),
+                ],
+            );
+            unlisted.detached();
+            unchanged(&files, &wt.root);
+        }
     });
 }
 
 #[test]
-fn foreign_detach_oversized_public_query_keeps_repository_after_region_deletion_then_retries() {
+fn foreign_detach_oversized_public_query_attributes_every_path_and_completes() {
     under_each_release(|s| {
         let fixture = attached(s, "oversized");
+        track_publicly(s, &fixture);
         let wt = &fixture.linked;
         let limit = command_line_limit();
         let count = limit / 128 + 1;
@@ -281,58 +288,22 @@ fn foreign_detach_oversized_public_query_keeps_repository_after_region_deletion_
         }
         fs::write(wt.root.join(".gitdupe"), listing).unwrap();
         let files = Tree::of(&wt.root);
-        let private = Tree::of(&wt.private_directory());
         let public = wt.public_git();
-        let output = s.git(["dupe", "detach", "--force"]).from(&wt.root).run();
-        assert_eq!(output.end, End::Code(128), "{output:?}");
+        let output = s
+            .git(["dupe", "detach", "--force"])
+            .from(&wt.root)
+            .succeeds();
         assert!(output.stdout.is_empty(), "{output:?}");
-        let fatal = output.lines("fatal");
-        assert_eq!(fatal.len(), 1);
-        names_number(fatal[0], count + 6);
-        assert_eq!(fatal[0], format!("a list of {} paths does not fit on one command line for Git, and git-dupe never shortens one", count + 6).as_bytes());
+        // `docs/a.md` is visible by the listing alone: the main region's rule matches it.
         let mut expected = vec![
             attributed(".gitdupe"),
             attributed("notes"),
-            attributed("docs/a.md"),
+            now_visible("docs/a.md"),
             now_visible("notes-old"),
             now_visible("tracked"),
         ];
         expected.extend(extra.iter().map(|path| now_visible(path)));
-        // The listing cannot spawn, but detach still asks check-ignore through stdin.
-        // A failed detach has no closing hint: its private repository still stands.
-        let mut found: Vec<Vec<u8>> = output
-            .lines("warning")
-            .into_iter()
-            .map(<[u8]>::to_vec)
-            .collect();
-        found.sort();
-        expected.sort();
-        assert_eq!(found, expected);
-        assert!(output.lines("hint").is_empty());
-        assert_eq!(
-            output.stderr.split_inclusive(|&b| b == b'\n').count(),
-            count + 6
-        );
-        assert_eq!(wt.region(), None);
-        assert_eq!(
-            fs::read(wt.common_directory.join("info/exclude")).unwrap(),
-            fixture.exclude_without_linked
-        );
-        assert!(wt.private_directory().is_dir());
-        unchanged(&private, &wt.private_directory());
-        unchanged(&files, &wt.root);
-        assert!(public.changed_in(&wt.public_git()).is_empty());
-        fixture.sibling_unchanged();
-        // Remove only the query-size fixture: all formerly hidden domain paths stand.
-        for path in extra {
-            fs::remove_file(wt.root.join(path)).unwrap();
-        }
-        let files = Tree::of(&wt.root);
-        attribution(
-            &s.git(["dupe", "detach", "--force"])
-                .from(&wt.root)
-                .succeeds(),
-        );
+        warnings(&output, expected);
         fixture.detached();
         unchanged(&files, &wt.root);
         assert!(public.changed_in(&wt.public_git()).is_empty());

@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::{
     End, Output, Scenario, Tree, Worktree, as_git_spells, as_git_spells_bytes, command_line_limit,
-    entry_names, holds, locate_words, name, name_accepted, names, names_number,
-    private_config_value, refused_stash_untracked, region, region_rules, symlink, unchanged,
-    under_each_release, usage_line,
+    entry_names, holds, locate_words, name, name_accepted, names, private_config_value,
+    refused_stash_untracked, region, region_rules, symlink, unchanged, under_each_release,
+    usage_line,
 };
 
 /// An unattached repository and the directory to run from: its root, or `sub` below it.
@@ -327,7 +327,7 @@ fn repeated_init_preserves_edits_and_restores_unfinished_or_deleted_config() {
 }
 
 #[test]
-fn settle_over_arg_max_replaces_success_after_the_hint_and_replaces_the_region() {
+fn settle_over_arg_max_keeps_success_and_the_hint_and_replaces_the_region() {
     under_each_release(|s| {
         let limit = command_line_limit();
         let count = limit / 128 + 1;
@@ -345,25 +345,12 @@ fn settle_over_arg_max_replaces_success_after_the_hint_and_replaces_the_region()
                 .git(["ls-files", "--stage", "-z"])
                 .succeeds();
             let output = s.git(["dupe", "init"]).from(&from).run();
-            assert_eq!(output.end, End::Code(128), "{output:?}");
+            succeeded_with_hints(&output, 1);
             assert!(output.stdout.is_empty(), "{output:?}");
-            let hints = output.lines("hint");
-            let fatals = output.lines("fatal");
-            assert_eq!(hints.len(), 1, "{output:?}");
-            assert_eq!(fatals.len(), 1, "{output:?}");
-            names_number(fatals[0], count + 1);
             assert_eq!(
                 output.stderr,
-                [
-                    b"hint: ".as_slice(),
-                    hints[0],
-                    b"\nfatal: ",
-                    fatals[0],
-                    b"\n"
-                ]
-                .concat()
+                [b"hint: ".as_slice(), output.only_line("hint"), b"\n"].concat()
             );
-            // Composition/Keeper: the public listing is refused after replacement.
             let mut expected = before.before;
             expected.extend_from_slice(b"# BEGIN git-dupe\n/.gitdupe\n");
             for path in listed

@@ -19,8 +19,9 @@
 //! listing comes after the replacement, because its query holds the foreign paths of the
 //! file as replaced; one that cannot be taken is one warning that exposure was not
 //! checked, the region as replaced (`Composition/Keeper`). The command keeps its status
-//! either way, except that a list that does not fit on one command line is refused naming
-//! its count (G23).
+//! either way, a public listing's list that does not fit on one command line included, which
+//! `listing` answers from the whole index; only a listing that fits on none refuses the
+//! command, naming the count of its list (G23).
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;

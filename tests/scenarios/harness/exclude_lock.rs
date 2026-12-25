@@ -20,16 +20,17 @@
 //! `Composition/Keeper` fixes, and in the file once it ends, never in the kernel's list of
 //! waiters, which macOS lacks. Settle reads the hidden paths, its last run a private
 //! `ls-files`, then replaces the region under the lock, and only then starts its public
-//! listing; `detach` reads the hidden paths and deletes its region under the lock the same
-//! way. So while the scenario holds the lock, a command waiting at it stands after that
-//! `ls-files` has ended, starts no run, and leaves the file as it was, for as long as the
-//! hold lasts. Under its hold the scenario then replaces another worktree's region, as
-//! that worktree's own command replaces it, the one change to the file E2 admits while a
-//! command runs, and lets go: the command goes on with its public listing and ends with
-//! that region kept beside its own, which a replacement composed from the file as read
-//! before the change would lose (G28). A git-dupe that took no lock and paused between that
-//! `ls-files` and its read of the file for longer than the hold, two `GRACE`s, would pass
-//! both observations: the hold sizes that window.
+//! listing; `detach` takes its public listing before it deletes its region under the lock,
+//! and only then starts its `check-ignore` (`Order`). So while the scenario holds the lock,
+//! a command waiting at it stands after that `ls-files` has ended, starts no run, and
+//! leaves the file as it was, for as long as the hold lasts. Under its hold the scenario
+//! then replaces another worktree's region, as that worktree's own command replaces it, the
+//! one change to the file E2 admits while a command runs, and lets go: the command goes on
+//! with the run that follows its write and ends with that region kept beside its own, or
+//! where its own stood, which a write composed from the file as read before the change would
+//! lose (G28). A git-dupe that took no lock and paused between that `ls-files` and its read
+//! of the file for longer than the hold, two `GRACE`s, would pass both observations: the
+//! hold sizes that window.
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
@@ -151,6 +152,7 @@ impl LockWatch<'_> {
             .start();
         Watched {
             named: format!("git {words:?}"),
+            order: Order::of(&words),
             running,
             runs,
         }
@@ -187,11 +189,48 @@ impl LockWatch<'_> {
     }
 }
 
+/// The runs a command makes on either side of its write under the lock, which
+/// `Composition/Keeper` fixes: the last before it, and the first after it.
+#[derive(Clone, Copy)]
+enum Order {
+    /// Settle: the private listing of the hidden paths, then the public listing.
+    Replacing,
+    /// `detach`: the public listing, then the question.
+    Deleting,
+}
+
+impl Order {
+    /// The order of `git <words>`, the words from `dupe` on.
+    fn of(words: &[OsString]) -> Order {
+        match words.get(1) {
+            Some(command) if command == "detach" => Order::Deleting,
+            _ => Order::Replacing,
+        }
+    }
+
+    /// Whether `event` is the start of the last run before the lock.
+    fn before(self, event: &Event) -> bool {
+        match self {
+            Order::Replacing => event.listing(true),
+            Order::Deleting => event.listing(false),
+        }
+    }
+
+    /// Whether `event` is the start of the first run after the lock.
+    fn after(self, event: &Event) -> bool {
+        match self {
+            Order::Replacing => event.listing(false),
+            Order::Deleting => event.question(),
+        }
+    }
+}
+
 /// A watched command, started and not yet waited for. Dropped unwaited, as a failing
 /// scenario drops it, it is killed with its process group, the script waiting for an
 /// answer among them, and then its runs are no longer answered.
 pub struct Watched {
     named: String,
+    order: Order,
     running: Running,
     runs: WatchedRuns,
 }
@@ -208,6 +247,7 @@ impl Watched {
     fn finished(self) -> Finished {
         let Watched {
             named,
+            order,
             running,
             runs,
         } = self;
@@ -215,6 +255,7 @@ impl Watched {
         let (events, verdicts) = runs.checked(&format!("{named}: {output:?}"));
         Finished {
             named,
+            order,
             output,
             events,
             verdicts,
@@ -222,8 +263,8 @@ impl Watched {
     }
 
     /// How many events its log holds, where the command stands at the lock: its last
-    /// event the start of a private `ls-files` whose process has ended, which in settle and
-    /// in `detach` is the last run before the lock. Fails where the command has ended.
+    /// event the start of the run its `Order` makes last before the lock, whose process has
+    /// ended. Fails where the command has ended.
     fn stands_at_the_lock(&mut self) -> Option<usize> {
         assert!(
             !self.running.finished(),
@@ -234,7 +275,7 @@ impl Watched {
         let events = self.runs.events();
         match events.last() {
             Some(last @ Event::Started { run, process, .. })
-                if last.listing(true) && self.runs.run_ended(*run, process) =>
+                if self.order.before(last) && self.runs.run_ended(*run, process) =>
             {
                 Some(events.len())
             }
@@ -247,6 +288,7 @@ impl Watched {
 /// each run the harness answered, in order.
 struct Finished {
     named: String,
+    order: Order,
     output: Output,
     events: Vec<Event>,
     verdicts: Vec<Verdict>,
@@ -262,9 +304,9 @@ pub struct Held<'w> {
 
 impl<'w> Held<'w> {
     /// Watched commands started while the hold lasts, found waiting at the lock: each
-    /// stands after its last private `ls-files`, not ended, its log unmoving, and the
-    /// exclude file as it was when the lock was taken, all of it holding at once for
-    /// `GRACE`, within `LIMIT`. The scenario may look at more before it lets go.
+    /// stands after the last run its `Order` makes before the lock, not ended, its log
+    /// unmoving, and the exclude file as it was when the lock was taken, all of it holding at
+    /// once for `GRACE`, within `LIMIT`. The scenario may look at more before it lets go.
     pub fn waiting_at_the_lock<const N: usize>(self, mut commands: [Watched; N]) -> Waiting<'w, N> {
         let path = self.watch.exclude();
         let standing = standing_at_the_lock(&mut commands, &path, &self.exclude, None);
@@ -297,9 +339,9 @@ impl<const N: usize> Waiting<'_, N> {
     /// `None`, with `region`, its markers included, as that worktree's own command replaces
     /// it under the lock; then, every command standing still and the file as written for
     /// `GRACE` more, lets go, and returns what each command printed once it has ended, as
-    /// `Watched::wait` checks it. Fails unless each went on with a public `ls-files`, the
-    /// listing that follows the replacement, and the file still holds `region`, which a
-    /// replacement composed from the file as read before the change would have lost (G28).
+    /// `Watched::wait` checks it. Fails unless each went on with the run its
+    /// `Order` makes first after the lock, and the file still holds `region`, which a write
+    /// composed from the file as read before the change would have lost (G28).
     /// A command waiting alone has every run from then on judged, and found free (R10);
     /// commands waiting together are judged once the others have ended.
     pub fn let_go(self, name: Option<&OsStr>, region: &[u8]) -> [Output; N] {
@@ -323,10 +365,10 @@ impl<const N: usize> Waiting<'_, N> {
                 Event::Started { run, .. } => Some((*run, event)),
                 Event::Unanswered { .. } => None,
             });
-            let Some((next, _)) = next.filter(|(_, event)| event.listing(false)) else {
+            let Some((next, _)) = next.filter(|(_, event)| finished.order.after(event)) else {
                 panic!(
-                    "{} did not go on with its public listing once the lock was let go: \
-                     {after:?}; {:?}",
+                    "{} did not go on with the run that follows its write once the lock was let \
+                     go: {after:?}; {:?}",
                     finished.named, finished.output
                 );
             };
