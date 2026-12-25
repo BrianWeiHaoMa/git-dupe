@@ -124,7 +124,7 @@ pub fn status(workspace: &Workspace, read: &Read, paths: Option<&[Vec<u8>]>) -> 
         Err(Failure::TooLong) => {
             let count = scope.len() + exclusions.len();
             let held = confinement::held_for_being_hidden(&scope, region, paths);
-            way_out::refuse(workspace, &hidden, count, &held, |directories| {
+            way_out::refuse_status(workspace, &hidden, count, &held, |directories| {
                 let once = confinement::scope_once_hidden;
                 over(&once(&scope, region, &deletions, paths, directories)).fits()
             })

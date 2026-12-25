@@ -20,7 +20,10 @@ Every change a user of git-dupe would notice, newest first, in the form of
 - The refusal of a list that does not fit on one Git command line now names the way out
   where hiding a directory is one: a `hint:` with the `git dupe hide -- <dir>` command that
   makes the directory one hidden path in place of the many in it, and hides everything else
-  there too. `status`, `add -p`, `add -e`, and `clean` print it.
+  there too. `status`, `add -p`, `add -e`, and `clean` print it. Where no directory is a
+  way out, `status` names `git dupe git status` instead, which needs no such list and shows
+  the changes to the files the private repository tracks and, by default, no untracked
+  file.
 - The warnings that a path is no longer hidden, and that another worktree alone hides a
   path standing here, no longer offer a `git dupe hide` that refuses, exit 128: the one
   for a path below a nested repository, a directory that holds a `.git` entry.

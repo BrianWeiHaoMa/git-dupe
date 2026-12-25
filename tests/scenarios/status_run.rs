@@ -347,7 +347,10 @@ fn exclusions_over_arg_max_are_refused_with_the_scope_count_and_still_settle() {
         );
         assert_eq!(output.end, End::Code(128), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
-        names_number(output.only_line("fatal"), count + 2);
+        let (refusals, hints) = (output.lines("fatal"), output.lines("hint"));
+        assert_eq!((refusals.len(), hints.len()), (1, 1), "{output:?}");
+        names_number(refusals[0], count + 2);
+        names(hints[0], b"'git dupe git status'");
         assert_eq!(runs.of("status"), 0, "{runs:?}");
         assert_eq!(region_rules(&dir), [b"/.gitdupe".as_slice(), b"/vendor"]);
     });

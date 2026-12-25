@@ -1,7 +1,7 @@
 //! The hint after the refusal of a list that does not fit on one Git command line (G23,
 //! G25): the directory it names, that its command, run as the line shows it, is the way out
-//! of that refusal, and the refusals after which nothing is offered because hiding a
-//! directory is none.
+//! of that refusal, and the refusals after which no directory is offered because hiding one
+//! is none: `status` then names Git's own status, and the others nothing.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,17 @@ fn way_out(s: &Scenario, root: &Path, from: &str, words: &[&str], count: usize, 
     assert_eq!(output.end, End::Code(0), "{words:?}: {output:?}");
 }
 
+/// `git <words>`, a `status` refused for `count` paths, offers no directory to hide but Git's
+/// own status of the private repository, and what that prints, run where the refusal was met.
+fn gits_own_status(s: &Scenario, root: &Path, from: &str, words: &[&str], count: usize) -> Vec<u8> {
+    let hint = refused(s, root, from, words, count);
+    let hint = hint.unwrap_or_else(|| panic!("{words:?}: no hint"));
+    let command = offered(&hint, b"'", b"' needs no such list");
+    assert_eq!(command, b"git dupe git status", "{words:?}");
+    names(&hint, b"no untracked file");
+    runs_as_offered(s, &root.join(from), command).stdout
+}
+
 /// Hidden files past the command line in `bulk/`, beside `docs/notes.md`, privately tracked
 /// and changed, and one file in `bulk/` that is not hidden.
 fn bulk_beside_a_change(s: &Scenario) -> Bulk {
@@ -154,6 +165,37 @@ fn a_refused_clean_names_the_directory_whose_hiding_ends_it() {
                 ("", &["dupe", "clean", "-ndX"], false),
             ],
         );
+    });
+}
+
+/// Hidden one by one beside a file the project tracks, for which `hide` refuses the directory.
+#[test]
+fn a_refused_status_with_no_directory_to_hide_names_git_s_own_status() {
+    under_each_release(|s| {
+        let bulk = bulk_beside_a_change(s);
+        let root = &bulk.root;
+        let public = format!("{}/public.rs", bulk.deepest());
+        write(root, &public, b"public\n");
+        s.git(["add", "--", &public]).from(root).succeeds();
+        // `.gitdupe` and `docs/notes.md` are the others.
+        let (below, all) = (bulk.files.len(), bulk.files.len() + 2);
+        for (from, words, count) in [
+            ("", &["dupe", "status"][..], all),
+            ("docs", &["dupe", "status", "--porcelain", "-z"], all),
+            ("bulk", &["dupe", "status", "--short", "."], below),
+        ] {
+            let status = gits_own_status(s, root, from, words, count);
+            assert!(holds(&status, b"notes.md"), "{}", status.escape_ascii());
+            assert!(
+                !holds(&status, b"Untracked files:"),
+                "{}",
+                status.escape_ascii()
+            );
+        }
+        // Git's own `add` and `clean`, unguarded, are no way to do what these refuse.
+        for words in [&["dupe", "add", "-p", "."][..], &["dupe", "clean", "-nX"]] {
+            assert_eq!(refused(s, root, "", words, all), None);
+        }
     });
 }
 
@@ -225,13 +267,12 @@ fn a_directory_is_offered_as_a_shell_and_hide_read_it() {
         way_out(s, &root, "", &["dupe", "status"], below.len() + 1, "above");
         let alone = long_named("a[1]", past_one_command_line());
         let root = listing(s, "pattern-alone", &alone);
-        let hint = refused(s, &root, "", &["dupe", "status"], alone.len() + 1);
-        assert_eq!(hint, None);
+        gits_own_status(s, &root, "", &["dupe", "status"], alone.len() + 1);
     });
 }
 
 #[test]
-fn nothing_is_offered_while_hide_refuses_for_the_list_of_hidden_paths_itself() {
+fn no_directory_is_offered_while_hide_refuses_for_the_list_of_hidden_paths_itself() {
     under_each_release(|s| {
         let listed = long_named("notes", past_one_command_line());
         let root = listing(s, "tracked", &listed);
@@ -240,7 +281,7 @@ fn nothing_is_offered_while_hide_refuses_for_the_list_of_hidden_paths_itself() {
             .succeeds();
         let status = ["dupe", "status"];
         // `.gitdupe` twice: as a hidden path, and as one the project tracks.
-        assert_eq!(refused(s, &root, "", &status, listed.len() + 2), None);
+        gits_own_status(s, &root, "", &status, listed.len() + 2);
 
         let root = s.dir().join("unreadable");
         s.attached_project(&root);
@@ -249,12 +290,12 @@ fn nothing_is_offered_while_hide_refuses_for_the_list_of_hidden_paths_itself() {
         }
         private_add(s, &root, "notes");
         write(&root, ".gitdupe", b"\xff\xfen\0\n\0");
-        assert_eq!(refused(s, &root, "", &status, listed.len() + 1), None);
+        gits_own_status(s, &root, "", &status, listed.len() + 1);
     });
 }
 
 #[test]
-fn nothing_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
+fn no_directory_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
     under_each_release(|s| {
         let status = ["dupe", "status"];
         let two = ["notes/a.md", "notes/b.md"];
@@ -275,7 +316,7 @@ fn nothing_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
             .succeeds();
         assert_eq!(privately_tracked(s, &root).len(), two.len());
         let count = released.len() + two.len() + 1;
-        assert_eq!(refused(s, &root, "", &status, count), None);
+        gits_own_status(s, &root, "", &status, count);
 
         // The project's own files below a directory already hidden.
         let root = listing(
@@ -289,7 +330,7 @@ fn nothing_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
         }
         s.git(["add", "-f", "--", "vendor"]).from(&root).succeeds();
         let count = shared.len() + two.len() + 2;
-        assert_eq!(refused(s, &root, "", &status, count), None);
+        gits_own_status(s, &root, "", &status, count);
 
         // Hidden one by one in a directory of the project's, which `hide` refuses: the two in
         // another are not the way out.
@@ -299,7 +340,7 @@ fn nothing_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
         write(&root, &public, b"public\n");
         s.git(["add", "--", &public]).from(&root).succeeds();
         let count = among.len() + two.len() + 1;
-        assert_eq!(refused(s, &root, "", &status, count), None);
+        gits_own_status(s, &root, "", &status, count);
 
         // As many as fit where each is named once, and `-X` names each three times.
         let among = &among[..past / 2];
@@ -326,7 +367,7 @@ fn nothing_is_offered_where_the_list_is_long_for_what_hiding_leaves_in_it() {
 /// names, so that what is written around each is most of it: one of the counts lies there on
 /// each platform.
 #[test]
-fn nothing_is_offered_where_only_what_is_written_around_the_paths_leaves_no_room() {
+fn no_directory_is_offered_where_only_what_is_written_around_the_paths_leaves_no_room() {
     under_each_release(|s| {
         let root = listing(s, "short", &owned(&["notes/a", "notes/b", "v"]));
         for path in ["notes/a", "notes/b", "v/private"] {
@@ -345,7 +386,12 @@ fn nothing_is_offered_where_only_what_is_written_around_the_paths_leaves_no_room
                 .succeeds();
             for words in [&["dupe", "status"][..], &["dupe", "add", "-p", "."]] {
                 let output = run(s, &root, words);
-                assert!(output.lines("hint").is_empty(), "{words:?}: {output:?}");
+                let status = words[1] == "status" && output.end == End::Code(128);
+                let hints = output.lines("hint");
+                assert_eq!(hints.len(), usize::from(status), "{words:?}: {output:?}");
+                for hint in hints {
+                    names(hint, b"'git dupe git status'");
+                }
                 if room == 26 {
                     assert_eq!(output.end, End::Code(128), "{words:?}: {output:?}");
                 }
@@ -357,7 +403,7 @@ fn nothing_is_offered_where_only_what_is_written_around_the_paths_leaves_no_room
 /// Every path typed is in the list whatever is hidden above it: the words typed in the
 /// directory that holds them fit, and the paths from the root do not.
 #[test]
-fn nothing_is_offered_for_a_list_of_the_paths_typed() {
+fn no_directory_is_offered_for_a_list_of_the_paths_typed() {
     under_each_release(|s| {
         let hidden = long_named("notes", past_one_command_line());
         let root = listing(s, "typed", &hidden);
@@ -365,7 +411,7 @@ fn nothing_is_offered_for_a_list_of_the_paths_typed() {
         fs::create_dir_all(root.join(directory)).unwrap();
         let names = hidden.iter().map(|path| path.rsplit_once('/').unwrap().1);
         let words: Vec<&str> = ["dupe", "status"].into_iter().chain(names).collect();
-        assert_eq!(refused(s, &root, directory, &words, hidden.len()), None);
+        gits_own_status(s, &root, directory, &words, hidden.len());
         // Brought in by the directory, they are gone from it once that is hidden.
         let status = ["dupe", "status", "notes"];
         way_out(s, &root, "", &status, hidden.len(), directory);
@@ -475,7 +521,7 @@ fn a_hint_asks_two_questions_however_many_directories_there_are_and_none_where_n
 /// Two hidden paths in each of so many directories at the root that the directories alone
 /// pass the command line: the hint's question does not fit either.
 #[test]
-fn a_question_for_the_hint_that_does_not_fit_leaves_the_refusal_as_it_is() {
+fn a_question_for_the_hint_that_does_not_fit_names_no_directory() {
     under_each_release(|s| {
         // As long as a name can be, and beside each other.
         let count = command_line_limit() / 200 + 1;
@@ -484,6 +530,6 @@ fn a_question_for_the_hint_that_does_not_fit_leaves_the_refusal_as_it_is() {
         let paths: Vec<String> = (0..count).flat_map(two).collect();
         let root = listing(s, "wide", &paths);
         let status = ["dupe", "status"];
-        assert_eq!(refused(s, &root, "", &status, paths.len() + 1), None);
+        gits_own_status(s, &root, "", &status, paths.len() + 1);
     });
 }

@@ -1,6 +1,8 @@
 //! The refusal of a list of paths that does not fit on one Git command line, and the way
 //! out it names (G23, G25): a directory that `git dupe hide` would take, one hidden path
-//! in place of the many in it.
+//! in place of the many in it; or, for `status` where no directory is named, Git's own
+//! status of the private repository, which is given no list. `add` and `clean` have no such
+//! route: Git's own, unguarded, stage and delete what git-dupe keeps from them.
 //!
 //! What the code below cannot show:
 //!
@@ -40,12 +42,36 @@ pub fn refuse(
     fits: impl FnOnce(&BTreeSet<Vec<u8>>) -> bool,
 ) -> Outcome {
     let refused = outcome::list_too_long(count);
-    if let Some(found) = directory(workspace, hidden, held)
-        && fits(&found.widest)
-    {
-        lines::write(Level::Hint, &line(&found.named));
+    if let Some(hide) = hide_line(workspace, hidden, held, fits) {
+        lines::write(Level::Hint, &hide);
     }
     refused
+}
+
+/// `refuse` for `status`: where hiding a directory is no way out, the `hint:` names Git's own
+/// status.
+pub fn refuse_status(
+    workspace: &Workspace,
+    hidden: &Hidden,
+    count: usize,
+    held: &[&[u8]],
+    fits: impl FnOnce(&BTreeSet<Vec<u8>>) -> bool,
+) -> Outcome {
+    let refused = outcome::list_too_long(count);
+    let hide = hide_line(workspace, hidden, held, fits);
+    lines::write(Level::Hint, hide.as_deref().unwrap_or(STATUS_LINE));
+    refused
+}
+
+/// The hint's line where hiding a directory is a way out.
+fn hide_line(
+    workspace: &Workspace,
+    hidden: &Hidden,
+    held: &[&[u8]],
+    fits: impl FnOnce(&BTreeSet<Vec<u8>>) -> bool,
+) -> Option<Vec<u8>> {
+    let found = directory(workspace, hidden, held)?;
+    fits(&found.widest).then(|| line(&found.named))
 }
 
 /// The directory that hiding would put in place of most of `held`, where `hide` takes one.
@@ -123,9 +149,16 @@ fn found(shared: BTreeMap<&[u8], usize>, mut takes: impl FnMut(&[u8]) -> bool) -
     })
 }
 
-/// The hint's line. The path is root-relative, and so is the command, as `hide`'s own hint
-/// says of `unhide`. It says that all else there is hidden too, because a file the
-/// developer means to publish may stand beside the hidden ones.
+/// The hint's line where `status` names no directory. It says what Git's own status leaves
+/// out, because the refused one asks for untracked files unless the user's words say not to,
+/// and that this is a default, which the user's configuration can change (F2).
+const STATUS_LINE: &[u8] = b"'git dupe git status' needs no such list: Git's own status of \
+    the private repository shows the changes to the files tracked there and, by default, no \
+    untracked file";
+
+/// The hint's line that names a directory. The path is root-relative, and so is the command,
+/// as `hide`'s own hint says of `unhide`. It says that all else there is hidden too, because
+/// a file the developer means to publish may stand beside the hidden ones.
 fn line(directory: &[u8]) -> Vec<u8> {
     [
         directory,
