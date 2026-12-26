@@ -77,17 +77,17 @@ the project's `.gitignore` ignores is added with `-f`, as `git add` adds one.
   of its remotes. `git dupe git <words>` runs them when you mean it.
 - **Plain `git` is not guarded.** To the project's Git your files are ignored files:
   `git clean -x` deletes them, `git stash -a` stashes them, `git add -f` makes them
-  public, and a public pull or checkout that brings a file to one of their paths
-  overwrites yours. Commit first: `git dupe restore :/` brings back every file the dupe
-  tracks as last staged from any directory, over the project's file too where the project
-  now tracks the path, which a public `git add` then stages; there, read yours with
-  `git dupe show HEAD:<path>` instead, and restore the other paths by name. `npm pack`
-  and a Docker build never read `.git/info/exclude`, and take them unless their own
-  ignore files leave them out ([Limits](docs/how-it-works.md#limits)).
+  public, and a public pull or checkout that brings a file to their path overwrites yours.
+  Commit first: inspect `git dupe status -s` and public overlaps (`git ls-files`), then
+  restore missing paths with `git dupe restore -- <paths>` (`--literal-pathspecs` before
+  `dupe` if a name holds `*`, `?`, `[`, or `:`); reserve `git dupe restore :/` for full
+  resets to staged (within any sparse checkout; it overwrites surviving unstaged edits and
+  overlapping project files, where `git dupe show HEAD:<path>` or `:<path>` reads yours).
+  `npm pack` and Docker never read `.git/info/exclude` ([Limits](docs/how-it-works.md#limits)).
 - **Each worktree on its own.** A linked worktree is attached by its own `git dupe init`
   or `git dupe clone`, and `git worktree remove` and `git worktree prune` delete its
-  dupe with it, whatever files of yours stand there. A push alone misses a file in no
-  commit and a stash entry: [Questions](docs/questions.md) has the order to follow first.
+  dupe with it, whatever files of yours stand there. An ordinary branch push misses
+  uncommitted files, pending autostashes, and stashes: [Questions](docs/questions.md).
 - **Nothing is encrypted.** Push to a remote you would trust with the files.
 
 More of what it does not do is under [Limits](docs/how-it-works.md#limits), and

@@ -119,6 +119,7 @@ mod offered_commands;
 mod offered_commands_case_and_brackets;
 mod own_lines;
 mod own_runs;
+mod partial_clean_recovery;
 mod passthrough;
 mod passthrough_advice;
 mod passthrough_advice_commit;

@@ -70,6 +70,29 @@ Every change a user of git-dupe would notice, newest first, in the form of
   `git -C <dir> dupe ...` commands from the root (using `./.` for `add` on the directory
   itself, or `.gitdupe` edit prose when `-C` would cross a symlink or enter a nested or
   bare repository) instead of unrunnable root-relative paths that exit 129.
+- Recovery instructions after plain `git clean -x` / `-fx` (`README.md`, `docs/questions.md`,
+  `docs/how-it-works.md`, and `git-dupe(1)`) now lead with inspecting
+  `git dupe status --short` (or `-s`), checking public overlaps (including obstructing
+  parent files via `git ls-files`), and restoring only confirmed missing paths by name
+  (`git dupe restore -- <paths>`, using `--literal-pathspecs` or `:(top,literal)` when a
+  name holds `*`, `?`, `[`, or `:`), reserving `git dupe restore :/` for intentionally
+  resetting privately tracked paths (within any sparse-checkout set) as last staged and
+  naming both `git dupe show HEAD:<path>` (committed) and `git dupe show :<path>` (staged)
+  for overlaps; `git dupe help` qualifies its one-screen recovery line to restore missing
+  files first while keeping `git dupe restore :/` as full reset to staged.
+- `git dupe detach`'s unpushed-commit refusal, `git dupe help detach`, and the
+  linked-worktree teardown checklist (`git-dupe(1)`, `docs/questions.md`) now recommend
+  `git dupe stash pop --index` (stopping on conflict where Git keeps the entry, inspecting
+  the retained stash's `^2` staged snapshot before dropping or retrying without `--index`,
+  and rechecking `git dupe status --short -uall` after each pop for restored untracked or
+  ignored files) and committing staged index changes before working-tree edits (including
+  `MM` entries), quitting any paused private merge or rebase first so a pending autostash
+  keeps any distinct staged version in `git dupe stash list`, repeating
+  `git dupe status --short -uall` after adopting a foreign-hidden directory to catch `!!`
+  ignored children (`git dupe add -f -- <path>`, or `--literal-pathspecs dupe git add -f`
+  for metacharacter filenames), checking public `git status --short -uall` for
+  repositories with `status.showUntrackedFiles=no`, and clarifying that ordinary branch
+  pushes omit stashes without implying an explicit refspec cannot back one up.
 
 ## [0.7.0] - 2026-12-25
 

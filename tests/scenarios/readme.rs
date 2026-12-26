@@ -83,6 +83,17 @@ fn the_readme_stays_within_120_lines_and_teaches_root_wide_restore() {
         text.lines().count()
     );
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(flat.contains("`git dupe restore :/`"), "{flat}");
+    for phrase in [
+        "`git dupe status -s`",
+        "`git ls-files`",
+        "`git dupe restore -- <paths>`",
+        "`--literal-pathspecs`",
+        "reserve `git dupe restore :/`",
+        "surviving unstaged edits",
+        "`git dupe show HEAD:<path>` or `:<path>`",
+        "An ordinary branch push misses",
+    ] {
+        assert!(flat.contains(phrase), "README.md missing {phrase}: {flat}");
+    }
     assert!(!flat.contains("`git dupe restore .`"), "{flat}");
 }

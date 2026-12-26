@@ -16,29 +16,52 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   that remote with `git dupe push` and `git dupe pull`. After `git worktree move`, run
   `git dupe init` in the new place so that plain Git finds it again.
 - **Is everything in a worktree saved, before `git worktree remove`?** A push alone does
-  not say. `git worktree remove` deletes the worktree's dupe, and your files there are
-  ignored files to the project's Git, which removes them without asking. In that worktree,
-  in this order, as the manual page's WORKTREES section gives it:
-  `git dupe status --short -uall` lists what no commit holds under the hidden paths, `??`
-  an untracked file and `!!` one the project ignores: `git dupe add <path>`, with `-f`
-  for a `!!` one, then `git dupe commit`, keeps each. A warning that a path stands here
-  and is hidden by another worktree alone names a file that status does not list:
-  `git dupe add <path>`, with `-f` where Git says the project ignores it, and a commit
-  keep it. `git dupe stash list` shows the stash entries, which no push sends: repeat
+  not say. `git worktree remove` deletes the worktree's dupe, and for working-tree files
+  refuses only when public `git status` reports a path (which omits ignored files, and
+  also omits untracked files when public `status.showUntrackedFiles=no` is set): your
+  private files are ignored files to the project's Git, which removes them without asking.
+  In that worktree, in this order, as the manual page's WORKTREES section gives it:
+  First handle any paused private merge or rebase: run `git dupe merge --quit` or
+  `git dupe rebase --quit` to move a pending autostash into `git dupe stash list` with any
+  distinct staged index version intact (finishing or aborting reapplies an autostash
+  without `--index`, which drops a distinct staged version; a pending autostash does not
+  appear in `git dupe stash list`).
+  Then `git dupe status --short -uall` lists what no commit holds under the hidden paths,
+  `??` an untracked file and `!!` one the project ignores: commit any wanted staged index
+  version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry
+  keeps both versions as separate commits), then stage remaining edits, `??` files, and
+  wanted `!!` files with `git dupe add <path>` (`-f` for a `!!` one) and run
+  `git dupe commit`. A warning that a path stands here and is hidden by another worktree
+  alone names a path that status does not list: run `git dupe add <path>` (with `-f` where
+  Git says the project ignores it), and after adopting a directory repeat
+  `git dupe status --short -uall` (since `git dupe add <dir>` exits 0 without naming
+  ignored children beside non-ignored files, as plain `git add` does), inspect any `!!`
+  entries, force-add wanted ignored files by name with `git dupe add -f -- <path>` (or
+  `git --literal-pathspecs dupe git add -f -- <path>` for a confirmed private file holding
+  `*`, `?`, `[`, or leading `:`), and commit. `git dupe stash list` shows the stash
+  entries, which ordinary branch pushes omit (an explicit refspec such as
+  `stash@{0}:refs/heads/<name>` can back one up, or save them here): repeat
   `git dupe stash pop --index` (which restores what was staged; if `pop` fails, Git keeps
-  the entry: stop to resolve, commit, and run `git dupe stash drop`, or retry without
-  `--index` only if nothing staged differs from the working tree), running
-  `git dupe commit` where something is staged and `git dupe commit -a` where unstaged
-  tracked changes remain, until `git dupe stash list` is empty.
+  the entry: stop, recover or back up both snapshots from the retained stash —
+  `stash@{0}^2` for staged and `stash@{0}` for working — before `git dupe stash drop`, and
+  retry without `--index` only after confirming the retained stash holds no distinct
+  staged version via `git dupe diff --quiet stash@{0}^1 stash@{0}^2` or
+  `git dupe diff --quiet stash@{0}^2 stash@{0}`). After each pop, commit staged changes
+  first, check `git dupe status --short -uall` for any restored untracked or ignored files
+  (as from `git dupe git stash -u`), and run `git dupe commit -a` where unstaged tracked
+  changes remain, until `git dupe stash list` is empty.
   `git dupe fetch --all --prune`, then
   `git dupe log HEAD --branches --tags --not --remotes`, lists the commits no
   remote-tracking branch holds: `git dupe push origin <branch>` sends a branch, and
   `git dupe push origin HEAD:refs/heads/<name>`, or `<tag>~0:refs/heads/<name>`, the commit
   `HEAD` or a tag names, to a branch of a name no branch or tag there has; attached from
   another worktree's dupe, that is how this branch goes back, and `git dupe merge <name>`
-  in that worktree takes it, as the hint after a refused push there says.
-  `git dupe detach` without `--force` refuses while a change is staged or a commit or a
-  stash entry is on no remote, but it sees no untracked file, nor one the project ignores.
+  in that worktree takes it, as the hint after a refused push there says. Also run public
+  `git status --short -uall` to catch any non-ignored untracked file that public
+  `status.showUntrackedFiles=no` would otherwise hide from `git worktree remove`.
+  `git dupe detach` without `--force` refuses while a change is staged, a tracked file is
+  modified, a private merge or rebase holds an unapplied autostash, or a commit or a stash
+  entry is on no remote, but it sees no untracked file, nor one the project ignores.
 - **How do I rename a hidden directory?** First check `git ls-files -- notes` from the
   root: if the project tracks any path under `notes`, stop before moving, leave those
   files at their public paths, and move the private files separately. Otherwise choose a
@@ -76,19 +99,30 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   not read it. Nothing is lost, but until then a public `git add -A` would stage it, so
   move the path or change the rule.
 - **I ran plain `git clean -x` or `git stash -a` by habit?** Plain `git` is not guarded,
-  so it removes private files as ignored files. After `git clean -x`, from the root or any
-  subdirectory, `git dupe restore :/` brings back every privately tracked file as last
-  staged (edits never staged are gone); if the project also tracks any of those paths,
-  restore only the unaffected paths by name so you do not overwrite the project's file
-  (see the next question). After `git stash -a`, the project's stash still holds the
-  removed files, including edits never staged (`git stash list`, and
-  `git show "stash@{<n>}^3:<path>"` or `git stash apply` while those paths are absent).
+  so it removes private files as ignored files. After `git clean -x`, inspect
+  `git dupe status --short` first, check for tracked-by-both warnings, and check public
+  `git ls-files` and `git status` from the root for any project path at, above (a project
+  file standing where a private parent directory goes draws no git-dupe warning), or below
+  a missing path. Then restore only confirmed missing paths by name with
+  `git dupe restore -- <paths>` from the root (or `:/<path>` from a subdirectory; if any
+  name holds `*`, `?`, `[`, or starts with `:`, use
+  `git --literal-pathspecs dupe restore -- <paths>` from the root or
+  `git dupe restore -- ':(top,literal)<path>'` from a subdirectory so Git does not match
+  surviving siblings as pathspec patterns) so you do not overwrite surviving unstaged
+  edits after a partial clean (such as `git clean -fx` without `-d` or a path-limited
+  clean) or any project file (see the next question). Reserve `git dupe restore :/` (from
+  the root or any subdirectory) for intentionally resetting every privately tracked file
+  (within any private sparse-checkout set) as last staged (edits never staged are gone).
+  After `git stash -a`, the project's stash still holds the removed files, including edits
+  never staged (`git stash list`, and `git show "stash@{<n>}^3:<path>"` or
+  `git stash apply` while those paths are absent).
 - **What if the project later adds a file at my path?** A public pull or checkout
   overwrites yours, and both repositories then track the path: `git dupe status` and the
   other commands warn of it, naming the command that releases it from each. The file
   there is now the project's, and a public `git add` stages whatever stands there, so
   `git dupe restore :/` would put yours where the project's next commit takes it. Commit
-  first. Then, from the root, `git dupe show HEAD:<path> > <new path>` saves yours under
+  first. Then, from the root, `git dupe show HEAD:<path> > <new path>` (or
+  `git dupe show :<path> > <new path>` for a newer staged version) saves yours under
   another path, `git dupe add -f -- <new path>` makes that one private, and
   `git dupe rm --cached -- <path>` gives the project's path up; the warning spells the
   two `rm --cached` commands for the path it names. Once that `git dupe rm --cached` is
@@ -125,7 +159,7 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   of `.git/info/exclude`, leaving the rest of that file but the region of a worktree
   whose dupe is gone, leaves every file on disk, `.gitdupe` included, and warns which
   paths the project can now see and which another worktree still hides. Without
-  `--force` it refuses while a change is uncommitted or a commit of a branch, a tag, a
-  stash entry, or `HEAD` is on no remote; history removed by `detach --force` is gone,
-  since git-dupe keeps no copy. [Installing](install.md#uninstalling) says how to remove
+  `--force` it refuses while a change is uncommitted, a private merge or rebase holds an
+  unapplied autostash, or a commit of a branch, a tag, a stash entry, or `HEAD` is on no
+  remote; history removed by `detach --force` is gone, since git-dupe keeps no copy. [Installing](install.md#uninstalling) says how to remove
   git-dupe itself.

@@ -182,13 +182,16 @@ fn unpushed_line(remote_configured: bool) -> &'static [u8] {
           branch, 'git dupe push <remote> <tag>~0:refs/heads/<name>' for a tag's commit \
           (and 'refs/tags/<tag>' to keep the tag itself), \
           'git dupe push <remote> HEAD:refs/heads/<name>' for a detached HEAD, or \
-          'git dupe stash pop' (then commit and push) or 'git dupe stash drop' for an \
-          entry of 'git dupe stash list', or run 'git dupe detach --force' to remove it \
-          with the private repository"
+          'git dupe stash pop --index' (stopping on conflict, where Git keeps the entry; \
+          commit staged changes before working-tree edits, then push) or \
+          'git dupe stash drop' for an entry of 'git dupe stash list', or run \
+          'git dupe detach --force' to remove it with the private repository"
     } else {
         b"no remote is configured to keep the private commits (on a branch, tag, stash \
           entry, or detached HEAD), and detaching would lose them; add a private remote \
-          and push them (or drop entries of 'git dupe stash list' with \
+          and push them (for an entry of 'git dupe stash list', run \
+          'git dupe stash pop --index', stopping on conflict where Git keeps the entry, \
+          commit staged changes before working-tree edits, and push, or drop it with \
           'git dupe stash drop'), or run 'git dupe detach --force' to remove them with \
           the private repository"
     }
@@ -302,7 +305,9 @@ mod tests {
             b"'git dupe push <remote> <tag>~0:refs/heads/<name>'",
             b"'refs/tags/<tag>'",
             b"'git dupe push <remote> HEAD:refs/heads/<name>'",
-            b"'git dupe stash pop'",
+            b"'git dupe stash pop --index'",
+            b"stopping on conflict, where Git keeps the entry",
+            b"commit staged changes before working-tree edits",
             b"'git dupe stash drop'",
             b"'git dupe stash list'",
             b"'git dupe detach --force'",
@@ -314,6 +319,13 @@ mod tests {
                 String::from_utf8_lossy(line)
             );
         }
+        assert!(
+            !line
+                .windows(b"'git dupe stash pop'".len())
+                .any(|window| window == b"'git dupe stash pop'"),
+            "offered plain stash pop without --index: {}",
+            String::from_utf8_lossy(line)
+        );
         let no_remote = unpushed_line(false);
         assert!(!no_remote.contains(&b'\n'));
         for part in [
@@ -321,6 +333,9 @@ mod tests {
             b"stash entry",
             b"detached HEAD",
             b"'git dupe stash list'",
+            b"'git dupe stash pop --index'",
+            b"stopping on conflict where Git keeps the entry",
+            b"commit staged changes before working-tree edits",
             b"'git dupe stash drop'",
             b"'git dupe detach --force'",
         ] {

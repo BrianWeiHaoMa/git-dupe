@@ -109,8 +109,8 @@ directory under `.git/worktrees/`. Delete the clone, or remove the worktree, and
 unpushed history goes with it, and so does a file in no commit: before removing a
 worktree, save its work in the order [Questions](questions.md) gives. `git dupe detach`
 is the way out: it leaves every file on disk, and refuses, without `--force`, while a
-change is uncommitted or a commit of a branch, a tag, a stash entry, or `HEAD` is on no
-remote.
+change is uncommitted, a private merge or rebase holds an unapplied autostash, or a commit
+of a branch, a tag, a stash entry, or `HEAD` is on no remote.
 
 ## Limits
 
@@ -129,11 +129,16 @@ remote.
 - **Plain `git` is not guarded.** To the project's Git a file of yours is an ignored
   file: `git clean -x` deletes it, `git stash -a` stashes it, `git add -f` makes it
   public, and a public pull or checkout that brings a file to its path overwrites it.
-  Commit first; `git dupe restore :/` brings back every file the dupe tracks as last
-  staged, from the root or any subdirectory, over the project's file too where the project
-  now tracks the path, which a public `git add` then stages: there
-  `git dupe show HEAD:<path>` reads yours. `git dupe clean` cleans the project while
-  sparing them.
+  Commit first. After a clean, inspect `git dupe status --short` and check public
+  `git ls-files` and `git status` for any project file at, above, or below a missing path,
+  then restore only confirmed missing paths by name with `git dupe restore -- <paths>`
+  (using `git --literal-pathspecs dupe restore -- <paths>` or `':(top,literal)<path>'` if
+  a name holds `*`, `?`, `[`, or starts with `:`); reserve `git dupe restore :/` (from the
+  root or any subdirectory) for intentionally resetting every file the dupe tracks (within
+  any private sparse-checkout set) as last staged, because it overwrites surviving
+  unstaged edits and overlapping project files (which a public `git add` then stages;
+  there `git dupe show HEAD:<path>` reads the committed version and `git dupe show :<path>`
+  the staged one). `git dupe clean` cleans the project while sparing them.
   Public `git stash -u`, `git add -A`, and `git add .` leave them alone, as they leave
   any ignored file.
 - **Tools that pack the checkout can take your files.** `npm pack` and a Docker build

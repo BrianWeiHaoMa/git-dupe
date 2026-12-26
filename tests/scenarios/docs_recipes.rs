@@ -24,7 +24,22 @@ fn collapse_whitespace(text: &str) -> String {
 #[test]
 fn published_docs_carry_the_literal_recipes() {
     let how = collapse_whitespace(&read_doc("docs/how-it-works.md"));
-    assert!(how.contains("`git dupe restore :/`"), "{how}");
+    for phrase in [
+        "`git dupe status --short`",
+        "`git ls-files`",
+        "`git dupe restore -- <paths>`",
+        "`git --literal-pathspecs dupe restore -- <paths>`",
+        "`git dupe restore :/`",
+        "within any private sparse-checkout set",
+        "surviving unstaged edits",
+        "`git dupe show :<path>`",
+        "unapplied autostash",
+    ] {
+        assert!(
+            how.contains(phrase),
+            "docs/how-it-works.md missing {phrase:?}"
+        );
+    }
     assert!(!how.contains("`git dupe restore .`"), "{how}");
 
     let questions = collapse_whitespace(&read_doc("docs/questions.md"));
@@ -33,18 +48,37 @@ fn published_docs_carry_the_literal_recipes() {
         "choosing a fresh name no branch or tag there has",
         "`git dupe merge agent`",
         "`git dupe merge refs/heads/agent`",
+        "for working-tree files refuses only when public `git status` reports a path",
+        "status.showUntrackedFiles=no",
+        "First handle any paused private merge or rebase: run `git dupe merge --quit` or `git dupe rebase --quit` to move a pending autostash into `git dupe stash list` with any distinct staged index version intact",
         "lists what no commit holds under the hidden paths",
+        "commit any wanted staged index version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry keeps both versions as separate commits)",
+        "after adopting a directory repeat `git dupe status --short -uall`",
+        "`git dupe add -f -- <path>`",
+        "`git --literal-pathspecs dupe git add -f -- <path>`",
+        "which ordinary branch pushes omit",
         "repeat `git dupe stash pop --index`",
+        "`stash@{0}^2` for staged and `stash@{0}` for working",
         "`git dupe stash drop`",
-        "retry without `--index` only if nothing staged differs from the working tree",
+        "`git dupe diff --quiet stash@{0}^1 stash@{0}^2`",
+        "check `git dupe status --short -uall` for any restored untracked or ignored files",
         "`git dupe commit -a` where unstaged tracked changes remain",
         "until `git dupe stash list` is empty",
+        "public `git status --short -uall`",
         "`git ls-files -- notes`",
         "choose a new name where nothing stands on disk",
         "(or plain `mv notes journal` when nothing in the directory is privately tracked)",
         "only after the move succeeds",
         "where `git dupe hide` refuses the new name, stop there: nothing has moved.",
-        "`git dupe restore :/`",
+        "inspect `git dupe status --short` first",
+        "public `git ls-files` and `git status` from the root",
+        "`git dupe restore -- <paths>`",
+        "`git --literal-pathspecs dupe restore -- <paths>`",
+        "`git dupe restore -- ':(top,literal)<path>'`",
+        "surviving unstaged edits after a partial clean",
+        "Reserve `git dupe restore :/`",
+        "within any private sparse-checkout set",
+        "`git dupe show :<path> > <new path>`",
         "the project's stash still holds the removed files",
         "can delete the project's file from disk there",
         "`git restore -- <path>` brings it back",
@@ -57,6 +91,10 @@ fn published_docs_carry_the_literal_recipes() {
     assert!(
         !questions.contains("HEAD:agent`"),
         "docs/questions.md still carries unqualified HEAD:agent"
+    );
+    assert!(
+        !questions.contains("no push sends"),
+        "docs/questions.md still claims unconditionally that no push sends stashes"
     );
 
     let use_cases = collapse_whitespace(&read_doc("docs/use-cases.md"));

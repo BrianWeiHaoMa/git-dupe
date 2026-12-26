@@ -402,3 +402,437 @@ fn multi_worktree_hand_back_from_detached_head_and_concurrent_worktrees() {
         );
     });
 }
+
+#[test]
+fn teardown_mm_entry_commits_staged_and_working_versions_separately() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("mm-project");
+        s.attached_project(&root);
+        for (path, bytes) in [("notes/plan.md", &b"base\n"[..]), (".gitdupe", b"notes\n")] {
+            write(&root, path, bytes);
+            private_add(s, &root, path);
+        }
+        private_commit(s, &root);
+        let main = Worktree::read(s, &root);
+        committing(s, &main.root);
+        let wt = linked_on_branch(s, &main.root, &s.dir().join("mm-agent"), "mm-agent");
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+
+        write(&wt.root, "notes/plan.md", b"staged version B\n");
+        dupe(s, &wt, &["add", "notes/plan.md"]);
+        let staged_oid = dupe(s, &wt, &["rev-parse", ":notes/plan.md"])
+            .stdout
+            .trim_ascii_end()
+            .to_vec();
+        write(&wt.root, "notes/plan.md", b"working version C\n");
+        let mm_status = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(
+            holds(&mm_status.stdout, b"MM notes/plan.md\n"),
+            "{mm_status:?}"
+        );
+
+        // Step 2: commit staged index version first, then stage and commit working edit.
+        dupe(s, &wt, &["commit", "-q", "-m", "staged mm"]);
+        let after_first = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(
+            holds(&after_first.stdout, b" M notes/plan.md\n"),
+            "{after_first:?}"
+        );
+        dupe(s, &wt, &["add", "notes/plan.md"]);
+        dupe(s, &wt, &["commit", "-q", "-m", "working mm"]);
+        dupe(s, &wt, &["push", "-q", "origin", "HEAD:refs/heads/mm"]);
+        dupe_succeeds(s, &main.root, &["merge", "-q", "mm"]);
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        assert!(!wt.root.exists());
+        main.private(s)
+            .git(["cat-file", "-e", std::str::from_utf8(&staged_oid).unwrap()])
+            .succeeds();
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD^:notes/plan.md"])
+                .succeeds()
+                .stdout,
+            b"staged version B\n"
+        );
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD:notes/plan.md"])
+                .succeeds()
+                .stdout,
+            b"working version C\n"
+        );
+    });
+}
+
+/// Main worktree with divergent `main` and `side` private branches for paused autostash
+/// merge/rebase teardown scenarios.
+fn worktree_with_divergent_private_branches(s: &Scenario, name: &str) -> Worktree {
+    let root = s.dir().join(name);
+    s.attached_project(&root);
+    for (path, bytes) in [("notes/a.md", &b"base\n"[..]), (".gitdupe", b"notes\n")] {
+        write(&root, path, bytes);
+        private_add(s, &root, path);
+    }
+    private_commit(s, &root);
+    let main = Worktree::read(s, &root);
+    committing(s, &main.root);
+    dupe_succeeds(s, &main.root, &["switch", "-q", "-c", "side"]);
+    write(&main.root, "notes/a.md", b"side\n");
+    dupe_succeeds(s, &main.root, &["commit", "-q", "-a", "-m", "side"]);
+    dupe_succeeds(s, &main.root, &["switch", "-q", "main"]);
+    write(&main.root, "notes/a.md", b"main-v2\n");
+    dupe_succeeds(s, &main.root, &["commit", "-q", "-a", "-m", "main-v2"]);
+    main
+}
+
+#[test]
+fn teardown_paused_autostash_merge_quit_preserves_staged_and_working_versions() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let main = worktree_with_divergent_private_branches(s, "autostash-merge-quit");
+        let wt = linked_on_branch(s, &main.root, &s.dir().join("merge-quit-wt"), "merge-quit");
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+
+        // Stage B and write working C before pausing merge with `--autostash`.
+        write(&wt.root, "notes/a.md", b"pending merge staged B\n");
+        dupe(s, &wt, &["add", "notes/a.md"]);
+        write(&wt.root, "notes/a.md", b"pending merge working C\n");
+        dupe(
+            s,
+            &wt,
+            &[
+                "merge",
+                "-q",
+                "--no-commit",
+                "--autostash",
+                "-Xours",
+                "origin/side",
+            ],
+        );
+        assert!(
+            dupe(s, &wt, &["status", "--short", "-uall"])
+                .stdout
+                .is_empty()
+        );
+        assert!(dupe(s, &wt, &["stash", "list"]).stdout.is_empty());
+
+        // Step 1 `merge --quit` moves the pending autostash with its `^2` staged snapshot
+        // into `stash list`, then `stash pop --index` + two commits preserves both versions.
+        dupe(s, &wt, &["merge", "--quit"]);
+        assert!(!dupe(s, &wt, &["stash", "list"]).stdout.is_empty());
+        dupe(s, &wt, &["stash", "pop", "-q", "--index"]);
+        dupe(s, &wt, &["commit", "-q", "-m", "saved merge autostash B"]);
+        dupe(
+            s,
+            &wt,
+            &["commit", "-q", "-a", "-m", "saved merge autostash C"],
+        );
+        dupe(
+            s,
+            &wt,
+            &["push", "-q", "origin", "HEAD:refs/heads/saved-merge-auto"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "-q", "saved-merge-auto"]);
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD^:notes/a.md"])
+                .succeeds()
+                .stdout,
+            b"pending merge staged B\n"
+        );
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD:notes/a.md"])
+                .succeeds()
+                .stdout,
+            b"pending merge working C\n"
+        );
+    });
+}
+
+#[test]
+fn teardown_paused_autostash_rebase_quit_preserves_staged_and_working_versions() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let main = worktree_with_divergent_private_branches(s, "autostash-rebase-quit");
+        let wt = linked_on_branch(
+            s,
+            &main.root,
+            &s.dir().join("rebase-quit-wt"),
+            "rebase-quit",
+        );
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+
+        // Stage B and write working C before pausing rebase with `--autostash`.
+        write(&wt.root, "notes/a.md", b"pending rebase staged B\n");
+        dupe(s, &wt, &["add", "notes/a.md"]);
+        write(&wt.root, "notes/a.md", b"pending rebase working C\n");
+        let paused = s
+            .git(["dupe", "rebase", "--autostash", "--exec", "false", "HEAD^"])
+            .from(&wt.root)
+            .run();
+        assert_ne!(paused.end, End::Code(0), "{paused:?}");
+        assert!(
+            dupe(s, &wt, &["status", "--short", "-uall"])
+                .stdout
+                .is_empty()
+        );
+        assert!(dupe(s, &wt, &["stash", "list"]).stdout.is_empty());
+
+        // Step 1 `rebase --quit` preserves `^2` in `stash list`; `stash pop --index` + two
+        // commits keeps both blobs in the receiving worktree after `git worktree remove`.
+        dupe(s, &wt, &["rebase", "--quit"]);
+        assert!(!dupe(s, &wt, &["stash", "list"]).stdout.is_empty());
+        dupe(s, &wt, &["stash", "pop", "-q", "--index"]);
+        dupe(s, &wt, &["commit", "-q", "-m", "saved rebase autostash B"]);
+        dupe(
+            s,
+            &wt,
+            &["commit", "-q", "-a", "-m", "saved rebase autostash C"],
+        );
+        dupe(
+            s,
+            &wt,
+            &["push", "-q", "origin", "HEAD:refs/heads/saved-rebase-auto"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "-q", "saved-rebase-auto"]);
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD^:notes/a.md"])
+                .succeeds()
+                .stdout,
+            b"pending rebase staged B\n"
+        );
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD:notes/a.md"])
+                .succeeds()
+                .stdout,
+            b"pending rebase working C\n"
+        );
+    });
+}
+
+#[test]
+fn teardown_stash_pop_rechecks_private_status_for_restored_untracked_files() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("untracked-stash-project");
+        s.attached_project(&root);
+        for (path, bytes) in [("notes/a.md", &b"base\n"[..]), (".gitdupe", b"notes\n")] {
+            write(&root, path, bytes);
+            private_add(s, &root, path);
+        }
+        private_commit(s, &root);
+        let main = Worktree::read(s, &root);
+        committing(s, &main.root);
+        let wt = linked_on_branch(
+            s,
+            &main.root,
+            &s.dir().join("untracked-stash-wt"),
+            "u-stash",
+        );
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+
+        // Stash an untracked file under the hidden directory through G17's bypass.
+        write(&wt.root, "notes/loose.md", b"stashed untracked\n");
+        dupe(s, &wt, &["git", "stash", "push", "-q", "-u"]);
+        assert!(
+            dupe(s, &wt, &["status", "--short", "-uall"])
+                .stdout
+                .is_empty()
+        );
+
+        // Step 4: pop with `--index`, then recheck `git dupe status --short -uall`, which
+        // catches the restored `??` file that `commit -a` would miss.
+        dupe(s, &wt, &["stash", "pop", "-q", "--index"]);
+        let popped = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(holds(&popped.stdout, b"?? notes/loose.md\n"), "{popped:?}");
+        dupe(s, &wt, &["add", "notes/loose.md"]);
+        dupe(s, &wt, &["commit", "-q", "-m", "restored loose file"]);
+        dupe(
+            s,
+            &wt,
+            &["push", "-q", "origin", "HEAD:refs/heads/untracked-back"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "-q", "untracked-back"]);
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        assert_eq!(
+            main.private(s)
+                .git(["show", "HEAD:notes/loose.md"])
+                .succeeds()
+                .stdout,
+            b"stashed untracked\n"
+        );
+    });
+}
+
+#[test]
+fn teardown_recheck_after_foreign_directory_adoption_preserves_ignored_children() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("adopt-project");
+        s.attached_project(&root);
+        let mut ignore = fs::read(root.join(".gitignore")).unwrap_or_default();
+        ignore.extend_from_slice(b"*.local\n");
+        write(&root, ".gitignore", &ignore);
+        s.git(["add", ".gitignore"]).from(&root).succeeds();
+        s.commit_public(&root);
+        write(&root, "notes/draft.md", b"initial\n");
+        dupe_succeeds(s, &root, &["add", "notes/"]);
+        private_commit(s, &root);
+        let main = Worktree::read(s, &root);
+        committing(s, &main.root);
+
+        let wt = linked_on_branch(s, &main.root, &s.dir().join("adopt-agent"), "adopt-agent");
+        dupe_succeeds(s, &wt.root, &["clone", &common_private_url(s, &wt.root)]);
+        committing(s, &wt.root);
+
+        // Main hides `drafts` after B cloned; B creates `drafts/idea`, ignored
+        // `drafts/idea.local`, and ignored metacharacter `drafts/[ab].local`.
+        dupe_succeeds(s, &main.root, &["hide", "drafts"]);
+        private_commit(s, &main.root);
+        write(&wt.root, "drafts/idea", b"shared idea\n");
+        write(&wt.root, "drafts/idea.local", b"local ignored idea\n");
+        write(&wt.root, "drafts/[ab].local", b"bracket ignored idea\n");
+
+        let before_adopt = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(before_adopt.stdout.is_empty(), "{before_adopt:?}");
+        assert!(
+            before_adopt
+                .lines("warning")
+                .iter()
+                .any(|line| line.starts_with(b"drafts stands here and is hidden by")),
+            "{before_adopt:?}"
+        );
+
+        // `git dupe add drafts` succeeds with exit 0 and no ignored-file diagnostic (G15).
+        let added = dupe(s, &wt, &["add", "drafts"]);
+        assert!(
+            !holds(&added.stderr, b"idea.local"),
+            "ordinary git add gives no ignored diagnostic beside non-ignored siblings: {added:?}"
+        );
+
+        // Checklist step 3 recheck: repeat `git dupe status --short -uall`, spot `!!`, and
+        // force-add wanted ignored files (using `--literal-pathspecs dupe git add -f` for
+        // the bracketed name G13 rejects) before committing.
+        let recheck = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(holds(&recheck.stdout, b"A  drafts/idea\n"), "{recheck:?}");
+        assert!(
+            holds(&recheck.stdout, b"!! drafts/idea.local\n"),
+            "{recheck:?}"
+        );
+        assert!(
+            holds(&recheck.stdout, b"!! drafts/[ab].local\n"),
+            "{recheck:?}"
+        );
+        dupe(s, &wt, &["add", "-f", "--", "drafts/idea.local"]);
+        let rejected = s
+            .git(["dupe", "add", "-f", "--", "drafts/[ab].local"])
+            .from(&wt.root)
+            .run();
+        assert_eq!(rejected.end, End::Code(129), "{rejected:?}");
+        s.git([
+            "--literal-pathspecs",
+            "dupe",
+            "git",
+            "add",
+            "-f",
+            "--",
+            "drafts/[ab].local",
+        ])
+        .from(&wt.root)
+        .succeeds();
+        dupe(s, &wt, &["commit", "-q", "-m", "adopted drafts"]);
+        let clean = dupe(s, &wt, &["status", "--short", "-uall"]);
+        assert!(clean.stdout.is_empty(), "{clean:?}");
+        assert!(clean.lines("warning").is_empty(), "{clean:?}");
+
+        dupe(
+            s,
+            &wt,
+            &["push", "-q", "origin", "HEAD:refs/heads/drafts-back"],
+        );
+        dupe_succeeds(s, &main.root, &["merge", "-q", "drafts-back"]);
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        for (rev, expected) in [
+            ("HEAD:drafts/idea", &b"shared idea\n"[..]),
+            ("HEAD:drafts/idea.local", b"local ignored idea\n"),
+            ("HEAD:drafts/[ab].local", b"bracket ignored idea\n"),
+        ] {
+            assert_eq!(
+                main.private(s).git(["show", rev]).succeeds().stdout,
+                expected,
+                "{rev}"
+            );
+        }
+    });
+}
+
+#[test]
+fn teardown_public_status_uall_catches_untracked_files_under_show_untracked_files_no() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("untracked-project");
+        s.attached_project(&root);
+        let main = Worktree::read(s, &root);
+        s.git(["config", "--local", "status.showUntrackedFiles", "no"])
+            .from(&main.root)
+            .succeeds();
+        let wt = linked_on_branch(
+            s,
+            &main.root,
+            &s.dir().join("untracked-checked"),
+            "u-checked",
+        );
+        dupe_succeeds(s, &wt.root, &["init"]);
+        write(&wt.root, "personal.md", b"untracked non-ignored\n");
+
+        let ignored = s.git(["check-ignore", "personal.md"]).from(&wt.root).run();
+        assert_eq!(ignored.end, End::Code(1), "{ignored:?}");
+        assert!(
+            s.git(["status", "--porcelain"])
+                .from(&wt.root)
+                .succeeds()
+                .stdout
+                .is_empty()
+        );
+        assert!(
+            dupe(s, &wt, &["status", "--short", "-uall"])
+                .stdout
+                .is_empty()
+        );
+        let caught = s
+            .git(["status", "--short", "-uall"])
+            .from(&wt.root)
+            .succeeds();
+        assert!(
+            holds(&caught.stdout, b"?? personal.md\n"),
+            "public git status --short -uall must catch loose files under showUntrackedFiles=no: {caught:?}"
+        );
+
+        // Confirm why that check matters: without it, `git worktree remove` succeeds
+        // without `--force` and deletes `personal.md`.
+        s.git(["worktree", "remove", wt.root.to_str().unwrap()])
+            .from(&main.root)
+            .succeeds();
+        assert!(!wt.root.exists());
+    });
+}

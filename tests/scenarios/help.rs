@@ -292,12 +292,12 @@ fn general_help_names_hidden_paths_stash_alternatives_and_recovery() {
             "git clean -x deletes private files,",
             "git stash -a stashes them,",
             "git add -f makes them public; commit first:",
-            r#""git dupe restore :/" recovers what was staged."#,
+            r#"restore missing ones ("git dupe restore :/" resets all to staged)."#,
             // Each worktree on its own, what removing a linked one takes with it, and the
             // order before it, which the page spells out: Git's own guard there deletes
             // ignored files without a word, so the look lists them, a warning names a path
             // only another worktree hides, and the add names -f for an ignored one.
-            r#"Each worktree is attached on its own; git worktree remove deletes its private repository: first, there, commit each file "git dupe status -s -uall" lists or a warning names (add -f if ignored), each stash entry, and push."#,
+            r#"Each worktree is attached on its own; git worktree remove deletes its private repository: first commit what "git dupe status -s -uall" or warnings name (-f if ignored), autostashes, and stashes, then push."#,
             // The unguarded route.
             "git dupe git WORDS Git with WORDS as typed, guarded by nothing",
         ] {
@@ -515,11 +515,19 @@ fn help_detach_says_that_what_force_removes_is_gone_anywhere() {
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         for phrase in [
             "--force",
+            "unapplied merge or rebase autostash",
+            "quit to keep a staged version in stash list",
+            "\"git dupe stash pop --index\"",
+            "stop on conflict, Git keeps it; commit staged before working edits, push",
             "History removed by \"git dupe detach --force\" is gone; git-dupe keeps no copy.",
             ".gitdupe included",
         ] {
             assert!(words.contains(phrase), "missing {phrase}: {words}");
         }
+        assert!(
+            !words.contains("pop (commit, push)"),
+            "help detach still recommends plain pop without --index: {words}"
+        );
         let plain = s.dir().join("plain");
         s.repository(&plain);
         for words in [&["detach", "-h"][..], &["detach", "--force", "--help"]] {

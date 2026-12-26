@@ -1,13 +1,14 @@
 //! `git dupe detach` without `--force`, when refusing over commits on no remote-tracking
 //! branch, names remedies for branches, tags (`<tag>~0:refs/heads/<name>`), detached
-//! `HEAD` (`HEAD:refs/heads/<name>`), and stash entries (`git dupe stash pop`/`drop`),
-//! following each printed remedy clears `detach` to exit 0, and `detach`'s counted Git
-//! runs remain unchanged (G3, G22, G25).
+//! `HEAD` (`HEAD:refs/heads/<name>`), and stash entries (`git dupe stash pop --index` with
+//! separate staged and working-tree commits, or `git dupe stash drop`), following each
+//! printed remedy clears `detach` to exit 0 while preserving distinct staged and working
+//! blobs, and `detach`'s counted Git runs remain unchanged (G3, G22, G25).
 
 use std::path::Path;
 
 use crate::harness::{
-    End, Scenario, detached, dupe_succeeds, names, private_add, private_commit, refusal,
+    End, Scenario, detached, dupe_succeeds, holds, names, private_add, private_commit, refusal,
     run_traced, under_each_release, write,
 };
 
@@ -50,11 +51,18 @@ fn assert_unpushed_refusal_and_runs(s: &Scenario, root: &Path, trace_name: &str)
             b"'git dupe push <remote> <tag>~0:refs/heads/<name>'",
             b"'refs/tags/<tag>'",
             b"'git dupe push <remote> HEAD:refs/heads/<name>'",
-            b"'git dupe stash pop'",
+            b"'git dupe stash pop --index'",
+            b"stopping on conflict, where Git keeps the entry",
+            b"commit staged changes before working-tree edits",
             b"'git dupe stash drop'",
             b"'git dupe stash list'",
             b"'git dupe detach --force'",
         ],
+    );
+    assert!(
+        !holds(line, b"'git dupe stash pop'"),
+        "refusal offered plain stash pop without --index: {}",
+        String::from_utf8_lossy(line)
     );
     names(line, b"stash entry");
     names(line, b"detached HEAD");
@@ -82,16 +90,151 @@ fn stash_remedies_drop_and_pop_commit_push_both_clear_detach() {
         dupe_succeeds(s, &drop_case.root, &["detach"]);
         detached(&drop_case.root);
 
-        // Remedy 2: `git dupe stash pop`, commit, and `git dupe push` clears `detach`.
+        // Remedy 2: `git dupe stash pop --index`, committing staged changes before
+        // working-tree edits, and `git dupe push` clears `detach` while preserving both
+        // distinct staged (`B`) and working (`C`) blobs in the remote.
         let pop_case = s.pushed_workspace("stash-pop");
-        stash_change(s, &pop_case.root, b"stashed-pop\n");
+        write(&pop_case.root, "notes/a.md", b"staged B\n");
+        private_add(s, &pop_case.root, "notes/a.md");
+        let staged_oid = dupe_succeeds(s, &pop_case.root, &["rev-parse", ":notes/a.md"])
+            .stdout
+            .trim_ascii_end()
+            .to_vec();
+        write(&pop_case.root, "notes/a.md", b"working C\n");
+        let working_oid = dupe_succeeds(s, &pop_case.root, &["hash-object", "notes/a.md"])
+            .stdout
+            .trim_ascii_end()
+            .to_vec();
+        assert_ne!(staged_oid, working_oid);
+        s.private(&pop_case.root)
+            .git([
+                "-c",
+                "user.name=Scenario",
+                "-c",
+                "user.email=scenario@example.invalid",
+                "stash",
+                "push",
+                "-q",
+            ])
+            .succeeds();
+
         assert_unpushed_refusal_and_runs(s, &pop_case.root, "trace-stash-pop");
-        dupe_succeeds(s, &pop_case.root, &["stash", "pop", "-q"]);
+        dupe_succeeds(s, &pop_case.root, &["stash", "pop", "-q", "--index"]);
+        assert_eq!(
+            dupe_succeeds(s, &pop_case.root, &["show", ":notes/a.md"]).stdout,
+            b"staged B\n"
+        );
+        assert_eq!(
+            std::fs::read(pop_case.root.join("notes/a.md")).unwrap(),
+            b"working C\n"
+        );
+        private_commit(s, &pop_case.root);
         dupe_succeeds(s, &pop_case.root, &["add", "-u"]);
         private_commit(s, &pop_case.root);
         dupe_succeeds(s, &pop_case.root, &["push", "-q"]);
         dupe_succeeds(s, &pop_case.root, &["detach"]);
         detached(&pop_case.root);
+
+        let staged_oid_str = std::str::from_utf8(&staged_oid).unwrap();
+        let working_oid_str = std::str::from_utf8(&working_oid).unwrap();
+        let remote_objects = s
+            .git(["rev-list", "--objects", "--all"])
+            .from(&pop_case.private_remote)
+            .succeeds()
+            .stdout;
+        assert!(
+            holds(&remote_objects, &staged_oid),
+            "staged blob {staged_oid_str} missing from remote"
+        );
+        assert!(
+            holds(&remote_objects, &working_oid),
+            "working blob {working_oid_str} missing from remote"
+        );
+        assert_eq!(
+            s.git(["show", "refs/heads/main^:notes/a.md"])
+                .from(&pop_case.private_remote)
+                .succeeds()
+                .stdout,
+            b"staged B\n"
+        );
+        assert_eq!(
+            s.git(["show", "refs/heads/main:notes/a.md"])
+                .from(&pop_case.private_remote)
+                .succeeds()
+                .stdout,
+            b"working C\n"
+        );
+    });
+}
+
+#[test]
+fn stash_pop_index_conflict_keeps_stash_entry_intact() {
+    under_each_release(|s| {
+        // When `HEAD` moved on the same file, `git dupe stash pop --index` fails and Git
+        // keeps the stash entry (with `stash@{0}^2` intact) so nothing is lost.
+        let conflict_case = s.pushed_workspace("stash-pop-conflict");
+        write(&conflict_case.root, "notes/a.md", b"staged B\n");
+        private_add(s, &conflict_case.root, "notes/a.md");
+        write(&conflict_case.root, "notes/a.md", b"working C\n");
+        s.private(&conflict_case.root)
+            .git([
+                "-c",
+                "user.name=Scenario",
+                "-c",
+                "user.email=scenario@example.invalid",
+                "stash",
+                "push",
+                "-q",
+            ])
+            .succeeds();
+        write(&conflict_case.root, "notes/a.md", b"advanced main\n");
+        private_add(s, &conflict_case.root, "notes/a.md");
+        private_commit(s, &conflict_case.root);
+        dupe_succeeds(s, &conflict_case.root, &["push", "-q"]);
+        assert_unpushed_refusal_and_runs(s, &conflict_case.root, "trace-stash-conflict");
+        let failed_pop = s
+            .git(["dupe", "stash", "pop", "-q", "--index"])
+            .from(&conflict_case.root)
+            .run();
+        assert_ne!(failed_pop.end, End::Code(0), "{failed_pop:?}");
+        assert!(
+            !dupe_succeeds(s, &conflict_case.root, &["stash", "list"])
+                .stdout
+                .is_empty()
+        );
+        assert_eq!(
+            dupe_succeeds(s, &conflict_case.root, &["show", "stash@{0}^2:notes/a.md"]).stdout,
+            b"staged B\n"
+        );
+    });
+}
+
+#[test]
+fn no_remote_stash_refusal_names_pop_index_and_drop() {
+    under_each_release(|s| {
+        let no_remote_root = s.dir().join("stash-no-remote");
+        s.attached_project(&no_remote_root);
+        write(&no_remote_root, "notes/a.md", b"base\n");
+        private_add(s, &no_remote_root, "notes/a.md");
+        private_commit(s, &no_remote_root);
+        stash_change(s, &no_remote_root, b"stashed\n");
+        let no_remote = s.git(["dupe", "detach"]).from(&no_remote_root).run();
+        let no_remote_line = refusal(
+            &no_remote,
+            &[
+                b"no remote is configured",
+                b"'git dupe stash pop --index'",
+                b"stopping on conflict where Git keeps the entry",
+                b"commit staged changes before working-tree edits",
+                b"'git dupe stash drop'",
+                b"'git dupe detach --force'",
+            ],
+        );
+        assert!(
+            !holds(no_remote_line, b"'git dupe stash pop'"),
+            "no-remote refusal offered plain stash pop without --index: {}",
+            String::from_utf8_lossy(no_remote_line)
+        );
     });
 }
 
