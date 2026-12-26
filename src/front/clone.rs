@@ -95,7 +95,10 @@ pub fn run(workspace: &Workspace, words: &[Vec<u8>], url: &[u8], branch: Option<
     };
     match attachment::clone(workspace, &places, words, url, branch) {
         Ok(Cloned::CheckedOut(written)) => {
-            warn(&written);
+            warn(
+                &written,
+                pathspec::icase_active(workspace.icase_pathspecs()),
+            );
             Outcome::Answered
         }
         Ok(Cloned::NoBranch) => {
@@ -177,9 +180,9 @@ const FETCH_FAILED: &[u8] = b"the fetch failed, so this worktree is now attached
 /// path: written there, the private version would change the project's file, or replace
 /// what holds it, and a public `git add` would stage that (N9); such a line names
 /// `show_command` instead, which prints the private version.
-fn warn(written: &Written) {
+fn warn(written: &Written, icase: bool) {
     for (path, standing) in &written.obstructions {
-        let line = obstructed(path, *standing, written.project_tracks(path));
+        let line = obstructed(path, *standing, written.project_tracks(path), icase);
         lines::write(Level::Warning, &line);
     }
     for (path, why) in &written.kept {
@@ -187,7 +190,7 @@ fn warn(written: &Written) {
             Kept::BeyondALink(link) => link,
             Kept::Differs | Kept::Directory => path,
         };
-        let line = kept(path, why, written.project_tracks(restored));
+        let line = kept(path, why, written.project_tracks(restored), icase);
         lines::write(Level::Warning, &line);
     }
     for path in &written.unwritten {
@@ -196,7 +199,7 @@ fn warn(written: &Written) {
 }
 
 /// The line of a path that is not a directory where private files lie below it.
-fn obstructed(path: &[u8], standing: Standing, project_tracks: bool) -> Vec<u8> {
+fn obstructed(path: &[u8], standing: Standing, project_tracks: bool, icase: bool) -> Vec<u8> {
     let what: &[u8] = match standing {
         Standing::SymbolicLink => {
             b" was kept: it is a symbolic link, so the private files below it were not \
@@ -207,7 +210,7 @@ fn obstructed(path: &[u8], standing: Standing, project_tracks: bool) -> Vec<u8> 
             not written"
         }
     };
-    let listing = listing_command(path);
+    let listing = listing_command(path, icase);
     let then: &[&[u8]] = if project_tracks {
         &[
             b"; the project tracks a path at or below it, so they are not to be written \
@@ -218,7 +221,7 @@ fn obstructed(path: &[u8], standing: Standing, project_tracks: bool) -> Vec<u8> 
     } else {
         &[
             b"; move it aside, then '",
-            &restore_command(path),
+            &restore_command(path, icase),
             b"' run from the root writes them",
         ]
     };
@@ -227,7 +230,7 @@ fn obstructed(path: &[u8], standing: Standing, project_tracks: bool) -> Vec<u8> 
 
 /// The line of a present path that differs from the checked-out version, where the project
 /// tracks, or does not, a path at or below the one a restore would name.
-fn kept(path: &[u8], why: &Kept, project_tracks: bool) -> Vec<u8> {
+fn kept(path: &[u8], why: &Kept, project_tracks: bool, icase: bool) -> Vec<u8> {
     match why {
         Kept::Differs if project_tracks => [
             path,
@@ -241,9 +244,9 @@ fn kept(path: &[u8], why: &Kept, project_tracks: bool) -> Vec<u8> {
         Kept::Differs => [
             path,
             b" was kept as it was and differs from the private repository's version; '",
-            &commit_command(path),
+            &commit_command(path, icase),
             b"' run from the root keeps it, '",
-            &restore_command(path),
+            &restore_command(path, icase),
             b"' run from the root replaces it",
         ]
         .concat(),
@@ -260,7 +263,7 @@ fn kept(path: &[u8], why: &Kept, project_tracks: bool) -> Vec<u8> {
             path,
             b" was kept: it is a directory where the private repository has a file; \
               move it aside, then '",
-            &restore_command(path),
+            &restore_command(path, icase),
             b"' run from the root writes the file",
         ]
         .concat(),
@@ -279,7 +282,7 @@ fn kept(path: &[u8], why: &Kept, project_tracks: bool) -> Vec<u8> {
             b" was kept: it lies beyond the symbolic link ",
             link,
             b"; move the link aside, then '",
-            &restore_command(link),
+            &restore_command(link, icase),
             b"' run from the root writes the private files below it",
         ]
         .concat(),
@@ -300,8 +303,8 @@ fn unwritten(path: &[u8]) -> Vec<u8> {
 }
 
 /// `git dupe commit` of `path` alone, which keeps the file as it stands.
-fn commit_command(path: &[u8]) -> Vec<u8> {
-    pathspec::offered_command(b"dupe commit", path)
+fn commit_command(path: &[u8], icase: bool) -> Vec<u8> {
+    pathspec::offered_command(b"dupe commit", path, icase)
 }
 
 /// `git dupe show HEAD:<path>`, which prints the private version from any directory: Git
@@ -316,13 +319,13 @@ fn show_command(path: &[u8]) -> Vec<u8> {
 }
 
 /// `git dupe ls-files` of `path` alone, which lists the private files at or below it.
-fn listing_command(path: &[u8]) -> Vec<u8> {
-    pathspec::offered_command(b"dupe ls-files", path)
+fn listing_command(path: &[u8], icase: bool) -> Vec<u8> {
+    pathspec::offered_command(b"dupe ls-files", path, icase)
 }
 
 /// `git dupe restore` of `path` alone, which Git runs, as a line offers it (G25).
-fn restore_command(path: &[u8]) -> Vec<u8> {
-    pathspec::offered_command(b"dupe restore", path)
+fn restore_command(path: &[u8], icase: bool) -> Vec<u8> {
+    pathspec::offered_command(b"dupe restore", path, icase)
 }
 
 #[cfg(test)]
@@ -416,11 +419,11 @@ mod tests {
     #[test]
     fn each_warning_names_its_path_and_the_command_that_writes_the_private_version() {
         let lines = [
-            obstructed(b"notes", Standing::File, false),
-            obstructed(b"lnk", Standing::SymbolicLink, false),
-            kept(b".env.local", &Kept::Differs, false),
-            kept(b"conf", &Kept::Directory, false),
-            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), false),
+            obstructed(b"notes", Standing::File, false, false),
+            obstructed(b"lnk", Standing::SymbolicLink, false, false),
+            kept(b".env.local", &Kept::Differs, false, false),
+            kept(b"conf", &Kept::Directory, false, false),
+            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), false, false),
         ];
         let named = [&b"notes"[..], b"lnk", b".env.local", b"conf", b"lnk"];
         for (line, path) in lines.iter().zip(named) {
@@ -435,16 +438,27 @@ mod tests {
             &lines[2],
             b"'git dupe commit -- .env.local' run from the root"
         ));
+        // With `GIT_ICASE_PATHSPECS` active, pathspec commands neutralize it while `show`
+        // needs no override.
+        let icase = kept(b"notes", &Kept::Differs, false, true);
+        assert!(holds(
+            &icase,
+            b"'GIT_ICASE_PATHSPECS=0 git dupe commit -- notes' run from the root"
+        ));
+        assert!(holds(
+            &icase,
+            b"'GIT_ICASE_PATHSPECS=0 git dupe restore -- notes' run from the root"
+        ));
     }
 
     #[test]
     fn no_warning_offers_a_restore_where_the_project_tracks_a_path_at_or_below_it() {
         let lines = [
-            obstructed(b"notes", Standing::File, true),
-            obstructed(b"lnk", Standing::SymbolicLink, true),
-            kept(b"AGENTS.md", &Kept::Differs, true),
-            kept(b"conf", &Kept::Directory, true),
-            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), true),
+            obstructed(b"notes", Standing::File, true, false),
+            obstructed(b"lnk", Standing::SymbolicLink, true, false),
+            kept(b"AGENTS.md", &Kept::Differs, true, false),
+            kept(b"conf", &Kept::Directory, true, false),
+            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), true, false),
             unwritten(b"README.md"),
         ];
         for line in &lines {
@@ -470,8 +484,12 @@ mod tests {
         );
         // An obstruction above a path the project tracks names how to list what it holds.
         assert!(holds(
-            &obstructed(b"two $words", Standing::File, true),
+            &obstructed(b"two $words", Standing::File, true, false),
             b"'git dupe ls-files -- \"two \\$words\"' run from the root lists them"
+        ));
+        assert!(holds(
+            &obstructed(b"notes", Standing::File, true, true),
+            b"'GIT_ICASE_PATHSPECS=0 git dupe ls-files -- notes' run from the root lists them"
         ));
     }
 

@@ -210,7 +210,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
                 path,
                 &b" is tracked by the project's Git, and git dupe add never stages such a \
                    path; "[..],
-                &hide::route_to_private(Some(path)),
+                &hide::route_to_private_for(workspace, path),
             ]
             .concat(),
         );

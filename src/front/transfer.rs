@@ -39,32 +39,37 @@
 //!   project's repository (`Holds/G18`, G25), the first that holds deciding: after a
 //!   `push` given no repository whose configuration chooses no remote
 //!   (`guards::transfer`), which runs as Git itself all the same, and that did not exit 0,
-//!   naming `git dupe remote add`; after a `push` on a branch with no upstream that exited
-//!   128, given no repository, or given the branch's remote and no refspec
-//!   (`guards::transfer`), naming `git dupe push -u` with the remote Git takes or the word
-//!   typed, and `HEAD`, which pushes the branch to the one of its name there whatever tag
-//!   or other ref shares the name, where the branch's own name would be refused as
-//!   ambiguous (S13), and, on a branch with no commit yet, where that push has no source
-//!   to push, `git dupe commit` before it; after a `push` so given that exited 128 on a
-//!   branch whose upstream has another name, under `push.default` unset or `simple`,
-//!   naming `git dupe push <remote> HEAD:<upstream>` and `git dupe push <remote> HEAD`,
-//!   the remote the branch's own, whose upstream the first pushes to; after a `push` given
-//!   no repository, or a repository word and no refspec, that exited 128 on a detached
+//!   naming `git dupe remote add`; after a `push` given `<remote>/<branch>` alone under
+//!   strictly plain options (`guards::transfer::read_plainly`) that exited 128 where
+//!   `<remote>` is a configured remote and `<remote>/<branch>` is neither a configured
+//!   remote nor an existing local path, naming `git dupe push <remote> <branch>` ahead of
+//!   entries 1–3; after a `push` on a branch with no upstream that exited 128, given no
+//!   repository, or given the branch's remote and no refspec (`guards::transfer`), naming
+//!   `git dupe push -u` (preserving `--dry-run` on plain preview pushes) with the remote
+//!   Git takes or the word typed when options are read plainly (`push_words_read_plainly`)
+//!   and placeholder `<remote>` otherwise, and `HEAD`, which pushes the branch to the one
+//!   of its name there whatever tag or other ref shares the name, where the branch's own
+//!   name would be refused as ambiguous (S13), and, on a branch with no commit yet, where
+//!   that push has no source to push, `git dupe commit` before it; after a `push` so given
+//!   whose effective push remote equals `branch.<name>.remote` that exited 128 on a branch
+//!   whose upstream has another name, under `push.default` unset or `simple`, naming
+//!   `git dupe push <remote> HEAD:<upstream>` and `git dupe push <remote> HEAD` (or
+//!   placeholder `<remote>` when options are not read plainly); after a `push` given no
+//!   repository, or a repository word and no refspec, that exited 128 on a detached
 //!   `HEAD`, naming `git dupe push <remote> HEAD:refs/heads/<branch>` with the remote Git
-//!   takes or the word typed; after a `push` given `<remote>/<branch>` alone that exited 128
-//!   where `<remote>` is a configured remote and `<remote>/<branch>` is neither a configured
-//!   remote nor an existing local path, naming `git dupe push <remote> <branch>`; after a
-//!   `push` whose words are read plainly (`guards::transfer::read_plainly`) and carry no
-//!   deletion or wildcard refspec, that exited 1 to a remote whose one push URL, or the
-//!   path typed in its place (`guards::transfer::push_url`), names the private repository of
-//!   another worktree of the project, the one path Git may open there that exists
-//!   (`guards::places`), which by default refuses a push to the branch it has checked out,
-//!   naming `git dupe push <remote> <source>:refs/heads/<name>` and then `git dupe merge
-//!   <name>` in that worktree, named as G27's warnings name it; after any other
-//!   `push` that exited 1, a rejected update or a hook's refusal alike, naming `git dupe
-//!   pull` and `git dupe fetch`, given with the
-//!   repository word typed, where one is, so that they name the destination that refused
-//!   it and not the branch's upstream, the pull run on the branch the push sent; after a `pull` that exited 1 on a branch with no upstream,
+//!   takes or the word typed (or placeholder `<remote>` when options are not read plainly);
+//!   after a `push` whose words are read strictly plainly (`guards::transfer::read_plainly`)
+//!   and carry no deletion, tag-only configured refspec, or typed wildcard refspec, that
+//!   exited 1 to a remote whose one push URL, or the path typed in its place
+//!   (`guards::transfer::push_url`), names the private repository of another worktree of
+//!   the project, the one path Git may open there that exists (`guards::places`), which by
+//!   default refuses a push to the branch it has checked out, naming `git dupe push
+//!   <remote> <source>:refs/heads/<name>` and then `git dupe merge <name>` in that
+//!   worktree, named as G27's warnings name it; after any other `push` that exited 1, a
+//!   rejected update or a hook's refusal alike, naming `git dupe pull` and `git dupe fetch`
+//!   when options are read plainly (with the repository word typed where one is), or
+//!   placeholder `<remote>` otherwise, the pull run on the branch the push sent; after a
+//!   `pull` that exited 1 on a branch with no upstream,
 //!   which lacks `branch.<name>.merge` or `branch.<name>.remote`, given no repository, or
 //!   given the branch's `branch.<name>.remote` and no refspec, naming `git dupe pull
 //!   <remote> <branch>` and `git dupe branch --set-upstream-to`; after one that exited 128
@@ -116,6 +121,7 @@ use crate::guards::transfer::{
 use crate::runner::locate::Facts;
 use crate::runner::records;
 use crate::runner::{Against, End, Run};
+pub use hints::Rejected;
 use hints::{
     DETACHED_PULL, FAST_FORWARD_ONLY, NO_REMOTE_CHOSEN, NOT_TRACKING, UNRECONCILED, detached,
     handed_back, looks_like_ref, no_upstream, other_name, rejected, unborn,
@@ -146,10 +152,10 @@ pub enum Then {
     /// Any other `push`: after a run that exited 128, the hint for what Git refused it
     /// for, where `refused` holds that; after a run that exited 1, the hint that hands the
     /// branch back where `back` holds where to, else the hint after a rejected update,
-    /// naming the repository word `given`, where one was.
+    /// naming `rejected`.
     Push {
         refused: Option<Refused>,
-        given: Option<Vec<u8>>,
+        rejected: Rejected,
         back: Option<HandBack>,
     },
     /// `pull`: after a run that exited 1, the hint for what left Git no branch to merge,
@@ -199,7 +205,8 @@ pub struct HandBack {
 }
 
 /// What Git refuses a `push` for, exit 128, naming a plain command (S13), with the remote
-/// the hint names.
+/// the hint names (`None` means the placeholder `<remote>` when options were not read
+/// plainly).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// `<remote>/<refspec>` given alone where `<remote>` is configured and `<remote>/<refspec>`
@@ -210,13 +217,19 @@ pub enum Refused {
         dry_run: bool,
     },
     /// A branch with no upstream: the remote Git takes, given no repository, or the
-    /// branch's remote typed.
-    NoUpstream { remote: Vec<u8> },
+    /// branch's remote typed, with `dry_run` preserved when read plainly.
+    NoUpstream {
+        remote: Option<Vec<u8>>,
+        dry_run: bool,
+    },
     /// A branch whose upstream has another name: the branch's remote, and the raw value
     /// of its `merge`.
-    OtherName { remote: Vec<u8>, merge: Vec<u8> },
+    OtherName {
+        remote: Option<Vec<u8>>,
+        merge: Vec<u8>,
+    },
     /// A detached `HEAD`: the remote Git takes, given no repository, or the word typed.
-    Detached { remote: Vec<u8> },
+    Detached { remote: Option<Vec<u8>> },
 }
 
 /// Whether `words`, the command word first, may run against the repository `against`
@@ -299,7 +312,14 @@ pub fn guard(
         }
         (Some(Transfer::Push), Some(given)) => Then::Push {
             refused: refused(&records, given, current, &after, &places),
-            given: given.word().map(<[u8]>::to_vec),
+            rejected: if !transfer::push_words_read_plainly(&after) {
+                Rejected::Placeholder
+            } else {
+                match given.word() {
+                    Some(word) => Rejected::Named(word.to_vec()),
+                    None => Rejected::Default,
+                }
+            },
             back: back(&records, given, current, &after, &places, against),
         },
         (Some(Transfer::Pull), Some(given)) => Then::Pull {
@@ -325,12 +345,13 @@ fn refused(
     after: &[&[u8]],
     places: &Places,
 ) -> Option<Refused> {
-    let plain = transfer::read_plainly(Transfer::Push, after);
-    if plain && transfer::pushes_delete(after) {
+    if transfer::pushes_delete(after) {
         return None;
     }
+    let strict_plain = transfer::read_plainly(Transfer::Push, after);
+    let hints_plain = transfer::push_words_read_plainly(after);
     if let Repository::Alone(word) = given
-        && plain
+        && strict_plain
         && let Some((remote, refspec)) = transfer::push_looks_like_ref(records, word)
         && !places.exists_as_local_or_is_url(word)
     {
@@ -347,10 +368,11 @@ fn refused(
     let branch = match current {
         Current::Branch(branch) => branch,
         Current::Detached => {
-            let remote = word.unwrap_or_else(|| transfer::push_remote(records, None));
-            return Some(Refused::Detached {
-                remote: remote.to_vec(),
+            let remote = hints_plain.then(|| {
+                word.unwrap_or_else(|| transfer::push_remote(records, None))
+                    .to_vec()
             });
+            return Some(Refused::Detached { remote });
         }
         Current::AnyBranch => return None,
     };
@@ -360,15 +382,22 @@ fn refused(
         return None;
     }
     if !transfer::has_upstream(records, branch) {
-        let remote = word.unwrap_or_else(|| transfer::push_remote(records, Some(branch)));
+        let remote = hints_plain.then(|| {
+            word.unwrap_or_else(|| transfer::push_remote(records, Some(branch)))
+                .to_vec()
+        });
         return Some(Refused::NoUpstream {
-            remote: remote.to_vec(),
+            remote,
+            dry_run: hints_plain && transfer::pushes_dry_run(after),
         });
     }
     let upstream = transfer::upstream_of_another_name(records, branch)?;
-    transfer::push_default_is_simple(records).then(|| Refused::OtherName {
-        remote: upstream.remote.to_vec(),
-        merge: upstream.merge.to_vec(),
+    let effective = word.unwrap_or_else(|| transfer::push_remote(records, Some(branch)));
+    (effective == upstream.remote && transfer::push_default_is_simple(records)).then(|| {
+        Refused::OtherName {
+            remote: hints_plain.then(|| upstream.remote.to_vec()),
+            merge: upstream.merge.to_vec(),
+        }
     })
 }
 
@@ -541,7 +570,9 @@ fn hint(then: &Then, ended: &Outcome, mut ask: impl FnMut(Question) -> Answer) -
         Then::Push {
             back: Some(back), ..
         } if *end == End::Code(1) => Some(handed_back(&back.remote, &back.worktree, &back.source)),
-        Then::Push { given, .. } if *end == End::Code(1) => Some(rejected(given.as_deref())),
+        Then::Push {
+            rejected: target, ..
+        } if *end == End::Code(1) => Some(rejected(target)),
         // In the table's order, the first that holds (`Holds/G18`): Git's advice for no
         // branch to merge comes with exit 1, and for divergent branches with 128.
         Then::Pull {
@@ -574,13 +605,13 @@ fn refusal(refused: &Refused, head_verifies: impl FnOnce() -> Answer) -> Option<
             refspec,
             dry_run,
         } => Some(looks_like_ref(remote, refspec, *dry_run)),
-        Refused::NoUpstream { remote } => match head_verifies() {
-            Answer::Yes => Some(no_upstream(remote)),
-            Answer::No => Some(unborn(remote)),
+        Refused::NoUpstream { remote, dry_run } => match head_verifies() {
+            Answer::Yes => Some(no_upstream(remote.as_deref(), *dry_run)),
+            Answer::No => Some(unborn(remote.as_deref(), *dry_run)),
             Answer::Unanswered => None,
         },
-        Refused::OtherName { remote, merge } => Some(other_name(remote, merge)),
-        Refused::Detached { remote } => Some(detached(remote)),
+        Refused::OtherName { remote, merge } => Some(other_name(remote.as_deref(), merge)),
+        Refused::Detached { remote } => Some(detached(remote.as_deref())),
     }
 }
 
@@ -634,5 +665,7 @@ fn refuse_default(
     outcome::refuse(&line)
 }
 
+#[cfg(test)]
+mod retry_tests;
 #[cfg(test)]
 mod tests;

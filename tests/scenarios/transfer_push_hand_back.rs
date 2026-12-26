@@ -231,8 +231,18 @@ fn the_pull_hint_still_follows_where_the_push_sends_to_no_other_worktree() {
         }
         // Words that may move the repository Git takes from the one read: a bundle of
         // options, presumed to take `backup` as a value, and an abbreviation of `--repo`.
+        // Because options are not read plainly, entry 5 uses `<remote>` instead of bare
+        // `git dupe pull` / `git dupe fetch` (`Holds/G18` entry 5).
+        let placeholder_rejected: [&[u8]; 2] = [
+            b"'git dupe pull <remote> <branch>'",
+            b"'git dupe fetch <remote>'",
+        ];
         for words in [&["push", "-qv", "backup"][..], &["push", "--rep=backup"]] {
-            hinted_in(s, &wt, words, &rejected);
+            let ours = hinted_in(s, &wt, words, &placeholder_rejected);
+            assert!(
+                !holds(&ours.stderr, b"'git dupe pull'"),
+                "{words:?}: {ours:?}"
+            );
         }
         // Back to the URL alone, the hand-back hint again.
         hinted_in(
@@ -334,9 +344,47 @@ fn a_refspec_or_multi_ref_push_refused_by_another_worktree_names_its_source_and_
         );
         let ours = hinted_in(s, &wt, &["push", "origin"], &parts(&placeholder));
         assert!(!holds(&ours.stderr, b"HEAD:refs/heads/<name>"), "{ours:?}");
-        // Configured deletion-only `remote.origin.push` withholds hand-back.
-        dupe_succeeds(s, &wt.root, &["config", "remote.origin.push", ":main"]);
-        let del_cfg = hinted_in(
+        // Configured wildcard `remote.<name>.push` updates keep the hand-back hint with
+        // `<branch>` (`Holds/G18` entry 4).
+        for wildcard in ["refs/heads/*:refs/heads/*", "+refs/heads/*:refs/heads/*"] {
+            dupe_succeeds(s, &wt.root, &["config", "remote.origin.push", wildcard]);
+            let ours = hinted_in(s, &wt, &["push", "origin"], &parts(&placeholder));
+            assert!(
+                !holds(&ours.stderr, b"git dupe pull"),
+                "{wildcard}: {ours:?}"
+            );
+            assert!(
+                !holds(&ours.stderr, b"HEAD:refs/heads/<name>"),
+                "{wildcard}: {ours:?}"
+            );
+        }
+        // Configured deletion-only or tag-only `remote.origin.push` withholds hand-back.
+        for deletion in [":main", ":refs/heads/main"] {
+            dupe_succeeds(s, &wt.root, &["config", "remote.origin.push", deletion]);
+            let del_cfg = hinted_in(
+                s,
+                &wt,
+                &["push", "origin"],
+                &[
+                    b"'git dupe pull origin <branch>'",
+                    b"'git dupe fetch origin'",
+                ],
+            );
+            assert!(
+                !holds(&del_cfg.stderr, b"refs/heads/<name>"),
+                "{deletion}: {del_cfg:?}"
+            );
+        }
+        // Tag-only wildcard `remote.origin.push=refs/tags/*:refs/tags/*` pushes only tags,
+        // so a rejected tag push gets entry 5, never branch hand-back.
+        dupe_succeeds(s, &main.root, &["tag", "release", "HEAD"]);
+        dupe_succeeds(s, &wt.root, &["tag", "release", "HEAD"]);
+        dupe_succeeds(
+            s,
+            &wt.root,
+            &["config", "remote.origin.push", "refs/tags/*:refs/tags/*"],
+        );
+        let tag_cfg = hinted_in(
             s,
             &wt,
             &["push", "origin"],
@@ -345,7 +393,10 @@ fn a_refspec_or_multi_ref_push_refused_by_another_worktree_names_its_source_and_
                 b"'git dupe fetch origin'",
             ],
         );
-        assert!(!holds(&del_cfg.stderr, b"refs/heads/<name>"), "{del_cfg:?}");
+        assert!(
+            !holds(&tag_cfg.stderr, b"refs/heads/<name>"),
+            "tag-only wildcard must not offer branch hand-back: {tag_cfg:?}"
+        );
         dupe_succeeds(s, &wt.root, &["config", "--unset", "remote.origin.push"]);
 
         // Matching pushes (`push origin :` and `push.default=matching`) use `<branch>`

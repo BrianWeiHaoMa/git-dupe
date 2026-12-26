@@ -18,12 +18,20 @@ fn run_as_offered_under(
     command: &[u8],
     setting: Option<&str>,
 ) -> Output {
-    let command = std::str::from_utf8(command).expect("a UTF-8 command");
-    let shell = s.program(s.shell(), ["-c", command]).from(root);
     match setting {
-        Some(name) => shell.variable(name, "1").run(),
-        None => shell.run(),
+        Some(name) => run_as_offered_with(s, root, command, &[(name, "1")]),
+        None => run_as_offered_with(s, root, command, &[]),
     }
+}
+
+/// `run_as_offered` with each `(key, value)` exported in the shell's environment.
+fn run_as_offered_with(s: &Scenario, root: &Path, command: &[u8], vars: &[(&str, &str)]) -> Output {
+    let command = std::str::from_utf8(command).expect("a UTF-8 command");
+    let mut shell = s.program(s.shell(), ["-c", command]).from(root);
+    for &(key, value) in vars {
+        shell = shell.variable(key, value);
+    }
+    shell.run()
 }
 
 /// `run_as_offered`, which must exit 0.
@@ -40,6 +48,18 @@ pub fn runs_as_offered_under(
 ) -> Output {
     let output = run_as_offered_under(s, root, command, setting);
     assert_eq!(output.end, End::Code(0), "{setting:?} {output:?}");
+    output
+}
+
+/// `run_as_offered_with`, which must exit 0.
+pub fn runs_as_offered_with(
+    s: &Scenario,
+    root: &Path,
+    command: &[u8],
+    vars: &[(&str, &str)],
+) -> Output {
+    let output = run_as_offered_with(s, root, command, vars);
+    assert_eq!(output.end, End::Code(0), "{vars:?} {output:?}");
     output
 }
 

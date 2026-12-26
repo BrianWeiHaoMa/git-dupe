@@ -19,9 +19,12 @@ use crate::bytes;
 use crate::guards::hide::{self as decision, Refusal};
 use crate::guards::operand::{self, Cleaned, NotLiteral};
 use crate::guards::pathspec;
-use crate::guards::quoted::shell_word;
 use crate::keeper::{self, Edited, GITDUPE, Hidden, NotEdited};
 use crate::runner::locate::Workspace;
+
+mod target;
+
+use target::{offered_target, usable_dir};
 
 /// What `hide`'s or `unhide`'s words ask for.
 #[derive(Debug, PartialEq, Eq)]
@@ -189,7 +192,8 @@ pub fn hide_paths(
 ) -> Result<(), Outcome> {
     let privately_tracked = &hidden.paths.privately_tracked;
     if let Some(refusal) = decision::refusal(paths, GITDUPE, privately_tracked, publicly_tracked) {
-        return Err(refuse(refusal, publicly_tracked));
+        let icase = pathspec::icase_active(workspace.icase_pathspecs());
+        return Err(refuse(refusal, icase, publicly_tracked));
     }
     if let Hiding::RefusalsAlone = hiding {
         return hidden
@@ -217,7 +221,15 @@ pub fn hide_paths(
     edited(keeper::hide(workspace, hidden, paths), |changed| {
         changed
             .iter()
-            .map(|path| newly_hidden(path, tracked.contains(path), hiding, || stands(root, path)))
+            .map(|path| {
+                newly_hidden(
+                    path,
+                    tracked.contains(path),
+                    hiding,
+                    || stands(root, path),
+                    |dir| usable_dir(root, dir),
+                )
+            })
             .collect()
     })
 }
@@ -229,12 +241,20 @@ pub fn hide_paths(
 /// the second is the one. It says when nothing stands there yet, and names instead of
 /// any `add` a symbolic link above the path, where Git's `add` refuses it (S4), which
 /// only `stands` asks; a path the private repository tracks is listed, not newly
-/// hidden. Each command names the path, root-relative here, as an operand that resolves
-/// to it, written as a shell reads it back as one word, and so is to be run from the
-/// root, as `clone`'s lines say of theirs.
-fn newly_hidden(path: &[u8], tracked: bool, hiding: Hiding, at: impl Fn() -> Standing) -> Vec<u8> {
-    let operand = shell_word(&operand::offered(path));
-    let unhide = [b"'git dupe unhide -- ", &operand[..], b"'"].concat();
+/// hidden. Each command is runnable from the root: directly when `path` holds no pattern
+/// byte, via `-C <dir>` when an ancestor (or the directory itself) holds `*`, `?`, or `[`
+/// and `-C` stays in this workspace, or non-command prose otherwise.
+fn newly_hidden(
+    path: &[u8],
+    tracked: bool,
+    hiding: Hiding,
+    at: impl Fn() -> Standing,
+    is_usable_dir: impl Fn(&[u8]) -> bool,
+) -> Vec<u8> {
+    let target = offered_target(path, is_usable_dir);
+    let Some(unhide) = target.command(b"unhide") else {
+        return newly_hidden_prose(path, tracked, hiding, at);
+    };
     if tracked {
         return [
             path,
@@ -245,11 +265,12 @@ fn newly_hidden(path: &[u8], tracked: bool, hiding: Hiding, at: impl Fn() -> Sta
         ]
         .concat();
     }
-    let add = [b"'git dupe add -- ", &operand[..], b"'"].concat();
+    let add = target.command(b"add").expect("target has a command");
+    let add_forced = target.command(b"add -f").expect("target has a command");
     let forced = [
-        b", or 'git dupe add -f -- ",
-        &operand[..],
-        b"' where Git refuses that as ignored, and ",
+        &b", or "[..],
+        &add_forced[..],
+        b" where Git refuses that as ignored, and ",
     ]
     .concat();
     let and: Vec<u8> = match (hiding, at()) {
@@ -282,6 +303,48 @@ fn newly_hidden(path: &[u8], tracked: bool, hiding: Hiding, at: impl Fn() -> Sta
         (Hiding::Add | Hiding::DryRun | Hiding::RefusalsAlone, _) => {
             [b"; run from the root, ", &unhide[..], b" stops hiding it"].concat()
         }
+    };
+    [path, b" is now hidden from the project's Git", &and].concat()
+}
+
+/// Non-command `.gitdupe` edit prose when no runnable literal-operand form exists.
+fn newly_hidden_prose(
+    path: &[u8],
+    tracked: bool,
+    hiding: Hiding,
+    at: impl Fn() -> Standing,
+) -> Vec<u8> {
+    if tracked {
+        return [
+            path,
+            b" is now listed in .gitdupe; it was already hidden, because the private \
+              repository tracks it, and removing its line from .gitdupe and running \
+              'git dupe add -- .gitdupe' from the root takes it off the list",
+        ]
+        .concat();
+    }
+    let and: Vec<u8> = match (hiding, at()) {
+        (Hiding::Hide, Standing::BeyondALink(link)) => [
+            b", though it lies beyond the symbolic link ",
+            &link[..],
+            b", and public Git was not asked about it; removing its line from .gitdupe \
+              and running 'git dupe add -- .gitdupe' from the root stops hiding it",
+        ]
+        .concat(),
+        (Hiding::Hide, Standing::Nothing) => b", though nothing stands there yet; because \
+            the path holds '*', '?', or '[' and cannot be named with a literal operand \
+            from the root, remove its line from .gitdupe and run 'git dupe add -- \
+            .gitdupe' from the root to stop hiding it"
+            .to_vec(),
+        (Hiding::Hide, Standing::Something) => b"; because the path holds '*', '?', or '[' \
+            and cannot be named with a literal operand from the root, remove its line \
+            from .gitdupe and run 'git dupe add -- .gitdupe' from the root to stop \
+            hiding it"
+            .to_vec(),
+        (Hiding::Add | Hiding::DryRun | Hiding::RefusalsAlone, _) => b"; removing its line \
+            from .gitdupe and running 'git dupe add -- .gitdupe' from the root stops \
+            hiding it"
+            .to_vec(),
     };
     [path, b" is now hidden from the project's Git", &and].concat()
 }
@@ -332,7 +395,8 @@ pub fn unhide(workspace: &Workspace, paths: &[Vec<u8>]) -> Outcome {
     let privately_tracked = &hidden.paths.privately_tracked;
     if let Some(refusal) = decision::gitdupe_refusal(GITDUPE, privately_tracked, &publicly_tracked)
     {
-        return refuse(refusal, &publicly_tracked);
+        let icase = pathspec::icase_active(workspace.icase_pathspecs());
+        return refuse(refusal, icase, &publicly_tracked);
     }
     // Read before the keeper takes the hidden paths.
     let mut given: Vec<(&[u8], Stays)> = Vec::new();
@@ -467,25 +531,50 @@ fn edited(
 /// for the developer (G5). Given a path, root-relative, the commands are written whole,
 /// to be run from the root, the path as each command takes it alone, written as a shell
 /// reads it back as one word.
+pub fn route_to_private_for(workspace: &Workspace, path: &[u8]) -> Vec<u8> {
+    let root = workspace.root();
+    let icase = pathspec::icase_active(workspace.icase_pathspecs());
+    route_to_private_with(Some(path), icase, |dir| usable_dir(root, dir))
+}
+
 pub fn route_to_private(path: Option<&[u8]>) -> Vec<u8> {
+    route_to_private_with(path, false, |_| false)
+}
+
+fn route_to_private_with(
+    path: Option<&[u8]>,
+    icase: bool,
+    is_usable_dir: impl Fn(&[u8]) -> bool,
+) -> Vec<u8> {
     const DELETION: &[u8] = b"a deletion from the project that every other clone \
         receives once it is committed and pushed";
     match path {
         Some(path) => {
-            let removal = pathspec::offered_command(b"rm --cached", path);
-            let operand = shell_word(&operand::offered(path));
-            [
-                &b"run from the root, '"[..],
-                &removal,
-                b"' first, ",
-                DELETION,
-                b", then 'git dupe add -- ",
-                &operand,
-                b"' makes it private, or 'git dupe add -f -- ",
-                &operand,
-                b"' where the project ignores it",
-            ]
-            .concat()
+            let removal = pathspec::offered_command(b"rm --cached", path, icase);
+            let target = offered_target(path, is_usable_dir);
+            match (target.command(b"add"), target.command(b"add -f")) {
+                (Some(add), Some(add_forced)) => [
+                    &b"run from the root, '"[..],
+                    &removal,
+                    b"' first, ",
+                    DELETION,
+                    b", then ",
+                    &add,
+                    b" makes it private, or ",
+                    &add_forced,
+                    b" where the project ignores it",
+                ]
+                .concat(),
+                _ => [
+                    &b"run from the root, '"[..],
+                    &removal,
+                    b"' first, ",
+                    DELETION,
+                    b", then 'git dupe add' of it makes it private, with -f where the \
+                      project ignores it",
+                ]
+                .concat(),
+            }
         }
         None => [
             &b"such a path becomes private one file at a time: 'git rm --cached' of it \
@@ -499,11 +588,26 @@ pub fn route_to_private(path: Option<&[u8]>) -> Vec<u8> {
 
 /// The refusal's `fatal:` line. A path given alone that the project's Git tracks itself
 /// is named as the file it is, as `add` names one.
-fn refuse(refusal: Refusal, publicly_tracked: &BTreeSet<Vec<u8>>) -> Outcome {
-    let line = match refusal {
-        Refusal::TracksGitdupe => b"the project's repository tracks .gitdupe and the private \
-            repository does not; run 'git rm --cached .gitdupe' from the root first"
-            .to_vec(),
+fn refuse(refusal: Refusal, icase: bool, publicly_tracked: &BTreeSet<Vec<u8>>) -> Outcome {
+    outcome::refuse(&refusal_line(refusal, icase, publicly_tracked))
+}
+
+fn refusal_line(refusal: Refusal, icase: bool, publicly_tracked: &BTreeSet<Vec<u8>>) -> Vec<u8> {
+    match refusal {
+        Refusal::TracksGitdupe => {
+            let removal = if icase {
+                pathspec::offered_command(b"rm --cached", GITDUPE, true)
+            } else {
+                b"git rm --cached .gitdupe".to_vec()
+            };
+            [
+                &b"the project's repository tracks .gitdupe and the private repository does not; \
+                  run '"[..],
+                &removal,
+                b"' from the root first",
+            ]
+            .concat()
+        }
         Refusal::PubliclyTracked { count, under } => match &under[..] {
             [file] if count == 1 && publicly_tracked.contains(file) => [
                 file,
@@ -526,8 +630,7 @@ fn refuse(refusal: Refusal, publicly_tracked: &BTreeSet<Vec<u8>>) -> Outcome {
                 .concat()
             }
         },
-    };
-    outcome::refuse(&line)
+    }
 }
 
 #[cfg(test)]

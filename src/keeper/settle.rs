@@ -108,8 +108,9 @@ pub fn settle(workspace: &Workspace, starting: &StartingRegion) -> Settled {
     warnings.extend(answered.warnings);
     let refused = answered.refused;
 
+    let icase = pathspec::icase_active(workspace.icase_pathspecs());
     for path in publicly_tracked.intersection(&hidden.privately_tracked) {
-        warnings.push(tracked_by_both_line(path));
+        warnings.push(tracked_by_both_line(path, icase));
     }
     Settled { warnings, refused }
 }
@@ -231,14 +232,14 @@ fn unreadable_line(cause: &io::Error) -> Vec<u8> {
 /// spelled. Git's `rm --cached` refuses, without `-f`, while what its index holds for the
 /// path differs both from the file and from its last commit, so the line says when each
 /// command does what it names.
-fn tracked_by_both_line(path: &[u8]) -> Vec<u8> {
+fn tracked_by_both_line(path: &[u8], icase: bool) -> Vec<u8> {
     [
         path,
         b" is tracked by both the public and the private repository, and a public \
           'git add' stages whatever stands there; from the root, '",
-        &pathspec::offered_command(b"dupe rm --cached", path),
+        &pathspec::offered_command(b"dupe rm --cached", path, icase),
         b"' stops the private repository tracking it and '",
-        &pathspec::offered_command(b"rm --cached", path),
+        &pathspec::offered_command(b"rm --cached", path, icase),
         b"' stops the public one, each while what that repository has staged for it \
           matches the file or its last commit",
     ]

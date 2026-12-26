@@ -101,18 +101,25 @@ fn a_push_given_the_branchs_remote_and_no_refspec_names_push_u_with_it() {
         let remote = text(&t.private_remote);
         dupe(s, root, &["remote", "add", "origin", remote]);
         dupe(s, root, &["config", "alias.p", "push"]);
-        // An option or an option's value about the remote is no refspec.
+        // An option or an option's value about the remote is no refspec; a preview push
+        // preserves `--dry-run` in its retry hint (`Holds/G18` entry 1).
         for words in [
             &["push", "--", "origin"][..],
             &["push", "--repo", "origin"],
             &["push", "--repo=origin"],
             &["push", "-v", "origin"],
-            &["push", "origin", "-n"],
             &["p", "origin"],
         ] {
             let ours = hinted(s, root, words, &[UPSTREAM]);
             assert_eq!(ours.end, End::Code(128), "{words:?}: {ours:?}");
         }
+        let dry = hinted(
+            s,
+            root,
+            &["push", "origin", "-n"],
+            &[b"'git dupe push --dry-run -u origin HEAD'"],
+        );
+        assert_eq!(dry.end, End::Code(128), "{dry:?}");
         // A help request among the words, wherever it stands: Git's output alone.
         for words in [
             &["push", "origin", "--help"][..],

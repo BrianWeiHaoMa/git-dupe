@@ -100,7 +100,9 @@ pub fn offered(path: &[u8]) -> Vec<u8> {
     path.to_vec()
 }
 
-fn holds_a_pattern_byte(word: &[u8]) -> bool {
+/// Whether `word` holds `*`, `?`, or `[`, which Git's pathspecs and ignore rules read as
+/// pattern syntax (G11, G13, G25).
+pub fn holds_a_pattern_byte(word: &[u8]) -> bool {
     word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'['))
 }
 

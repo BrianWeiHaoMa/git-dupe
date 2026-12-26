@@ -56,6 +56,7 @@ pub struct Workspace {
     prefix: Vec<u8>,
     attached: bool,
     submodule_checkout: bool,
+    icase_pathspecs: Option<Vec<u8>>,
 }
 
 /// Why there is no workspace to work in.
@@ -89,7 +90,11 @@ pub fn locate(for_attaching: bool) -> Result<Workspace, NotLocated> {
             end: run.end,
         });
     }
-    Workspace::read(&run.stdout, for_attaching).ok_or(NotLocated::Unreadable)
+    let mut workspace =
+        Workspace::read(&run.stdout, for_attaching).ok_or(NotLocated::Unreadable)?;
+    workspace.icase_pathspecs =
+        env::var_os("GIT_ICASE_PATHSPECS").map(|value| bytes::of(&value).to_vec());
+    Ok(workspace)
 }
 
 fn words(for_attaching: bool) -> Vec<&'static str> {
@@ -138,6 +143,7 @@ impl Workspace {
             prefix: prefix.to_vec(),
             attached: false,
             submodule_checkout,
+            icase_pathspecs: None,
         };
         workspace.attached = workspace.attached_now();
         Some(workspace)
@@ -227,6 +233,13 @@ impl Workspace {
                 .and_then(Result::ok),
             home: env::var_os("HOME"),
         }
+    }
+
+    /// The value of `GIT_ICASE_PATHSPECS` git-dupe received from its caller, if set:
+    /// offered POSIX-shell commands neutralize it so they touch only the exact named
+    /// spelling while user-typed passthrough commands keep honoring it (G19, G25).
+    pub fn icase_pathspecs(&self) -> Option<&[u8]> {
+        self.icase_pathspecs.as_deref()
     }
 
     /// Whether this is a linked worktree: its Git directory is not the common one.

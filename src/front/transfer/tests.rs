@@ -4,16 +4,16 @@ fn git(code: u8) -> Outcome {
     Outcome::Git(End::Code(code))
 }
 
-fn push(refused: Option<Refused>, given: Option<&str>) -> Then {
+fn push(refused: Option<Refused>, rejected: Rejected) -> Then {
     Then::Push {
         refused,
-        given: given.map(|given| given.as_bytes().to_vec()),
+        rejected,
         back: None,
     }
 }
 
-fn origin() -> Vec<u8> {
-    b"origin".to_vec()
+fn origin() -> Option<Vec<u8>> {
+    Some(b"origin".to_vec())
 }
 
 /// The hint, where no question may be asked.
@@ -58,16 +58,24 @@ fn the_no_remote_hint_follows_a_run_that_did_not_exit_0() {
 /// any other end, none, and no question (G22).
 #[test]
 fn each_push_hint_follows_its_end_and_asks_only_where_the_upstream_hint_is_due() {
-    let no_upstream_given = |given| push(Some(Refused::NoUpstream { remote: origin() }), given);
-    for given in [None, Some("origin")] {
-        let then = no_upstream_given(given);
+    let no_upstream_given = |rejected| {
+        push(
+            Some(Refused::NoUpstream {
+                remote: origin(),
+                dry_run: false,
+            }),
+            rejected,
+        )
+    };
+    for target in [Rejected::Default, Rejected::Named(b"origin".to_vec())] {
+        let then = no_upstream_given(target);
         assert_eq!(
             answered(&then, &git(128), Question::HeadVerifies, Answer::Yes),
-            Some(no_upstream(b"origin"))
+            Some(no_upstream(Some(b"origin"), false))
         );
         assert_eq!(
             answered(&then, &git(128), Question::HeadVerifies, Answer::No),
-            Some(unborn(b"origin"))
+            Some(unborn(Some(b"origin"), false))
         );
         // A question that answers neither gives no hint, and no other hint follows.
         assert_eq!(
@@ -80,35 +88,49 @@ fn each_push_hint_follows_its_end_and_asks_only_where_the_upstream_hint_is_due()
         merge: b"refs/heads/main".to_vec(),
     };
     let detached = Refused::Detached {
-        remote: b"backup".to_vec(),
+        remote: Some(b"backup".to_vec()),
     };
     for (refused, after_128) in [
         (
             Some(other_name.clone()),
-            Some(super::other_name(b"origin", b"refs/heads/main")),
+            Some(super::other_name(Some(b"origin"), b"refs/heads/main")),
         ),
-        (Some(detached.clone()), Some(super::detached(b"backup"))),
+        (
+            Some(detached.clone()),
+            Some(super::detached(Some(b"backup"))),
+        ),
         (None, None),
     ] {
-        for given in [None, Some("origin")] {
-            let then = push(refused.clone(), given);
+        for target in [Rejected::Default, Rejected::Named(b"origin".to_vec())] {
+            let then = push(refused.clone(), target);
             assert_eq!(unasked(&then, &git(128)), after_128, "{then:?}");
         }
     }
     for refused in [
         None,
-        Some(Refused::NoUpstream { remote: origin() }),
+        Some(Refused::NoUpstream {
+            remote: origin(),
+            dry_run: false,
+        }),
         Some(other_name),
         Some(detached),
     ] {
-        let given_none = push(refused.clone(), None);
+        let given_none = push(refused.clone(), Rejected::Default);
         assert_eq!(
             unasked(&given_none, &git(1)).as_deref(),
             Some(hints::REJECTED)
         );
-        let given = push(refused.clone(), Some("backup"));
-        assert_eq!(unasked(&given, &git(1)), Some(rejected(Some(b"backup"))));
-        for then in [&given_none, &given] {
+        let given = push(refused.clone(), Rejected::Named(b"backup".to_vec()));
+        assert_eq!(
+            unasked(&given, &git(1)),
+            Some(rejected(&Rejected::Named(b"backup".to_vec())))
+        );
+        let placeholder = push(refused.clone(), Rejected::Placeholder);
+        assert_eq!(
+            unasked(&placeholder, &git(1)),
+            Some(rejected(&Rejected::Placeholder))
+        );
+        for then in [&given_none, &given, &placeholder] {
             for (at, ended) in [
                 git(0),
                 git(129),
@@ -143,15 +165,18 @@ fn the_hand_back_hint_takes_the_rejected_one_s_place_after_exit_1() {
         for (refused, after_128) in [
             (None, None),
             (
-                Some(Refused::NoUpstream { remote: origin() }),
-                Some(no_upstream(b"origin")),
+                Some(Refused::NoUpstream {
+                    remote: origin(),
+                    dry_run: false,
+                }),
+                Some(no_upstream(Some(b"origin"), false)),
             ),
         ] {
             let then = Then::Push {
                 refused,
-                given: None,
+                rejected: Rejected::Default,
                 back: Some(HandBack {
-                    remote: origin(),
+                    remote: b"origin".to_vec(),
                     worktree: worktree.clone(),
                     source: HandBackSource::Head,
                 }),
@@ -214,11 +239,11 @@ fn the_hand_back_hint_takes_the_rejected_one_s_place_after_exit_1() {
     // (preserving `--dry-run` when typed).
     let typo = push(
         Some(Refused::LooksLikeRef {
-            remote: origin(),
+            remote: b"origin".to_vec(),
             refspec: b"main".to_vec(),
             dry_run: false,
         }),
-        Some("origin/main"),
+        Rejected::Named(b"origin/main".to_vec()),
     );
     assert_eq!(
         unasked(&typo, &git(128)),
@@ -226,11 +251,11 @@ fn the_hand_back_hint_takes_the_rejected_one_s_place_after_exit_1() {
     );
     let typo_dry = push(
         Some(Refused::LooksLikeRef {
-            remote: origin(),
+            remote: b"origin".to_vec(),
             refspec: b"main".to_vec(),
             dry_run: true,
         }),
-        Some("origin/main"),
+        Rejected::Named(b"origin/main".to_vec()),
     );
     assert_eq!(
         unasked(&typo_dry, &git(128)),
@@ -389,7 +414,11 @@ fn a_pull_that_left_a_merge_in_progress_draws_the_merge_line_first() {
         }
     }
     // Neither `push` nor any other command asks it.
-    for then in [Then::Nothing, Then::NoRemoteChosen, push(None, None)] {
+    for then in [
+        Then::Nothing,
+        Then::NoRemoteChosen,
+        push(None, Rejected::Default),
+    ] {
         unasked(&then, &git(2));
     }
 }
@@ -457,14 +486,20 @@ fn a_pull_that_exited_0_asks_about_unmerged_entries_once() {
     for then in [
         Then::Nothing,
         Then::NoRemoteChosen,
-        push(None, None),
-        push(Some(Refused::NoUpstream { remote: origin() }), None),
+        push(None, Rejected::Default),
+        push(
+            Some(Refused::NoUpstream {
+                remote: origin(),
+                dry_run: false,
+            }),
+            Rejected::Default,
+        ),
     ] {
         assert_eq!(unasked(&then, &git(0)), None, "{then:?}");
     }
 }
 
-fn records<'a>(listing: &[(&'a str, Option<&'a str>)]) -> Vec<Record<'a>> {
+pub(super) fn records<'a>(listing: &[(&'a str, Option<&'a str>)]) -> Vec<Record<'a>> {
     listing
         .iter()
         .map(|&(key, value)| (key.as_bytes(), value.map(str::as_bytes)))

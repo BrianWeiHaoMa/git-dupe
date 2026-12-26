@@ -1,3 +1,4 @@
+use super::target::{split_pattern_dir, usable_dir};
 use super::*;
 
 fn words(words: &[&[u8]]) -> Vec<Vec<u8>> {
@@ -129,7 +130,7 @@ fn an_unhide_hint_says_what_became_of_the_line_and_never_that_a_path_is_visible(
 fn only_hide_sends_the_developer_to_add_and_never_for_a_tracked_path() {
     let holds = |line: &[u8], part: &[u8]| line.windows(part.len()).any(|at| at == part);
     let hint = |hiding, tracked, standing: Standing| {
-        newly_hidden(b"p", tracked, hiding, || standing.clone())
+        newly_hidden(b"p", tracked, hiding, || standing.clone(), |_| false)
     };
     let present = hint(Hiding::Hide, false, Standing::Something);
     let absent = hint(Hiding::Hide, false, Standing::Nothing);
@@ -174,6 +175,188 @@ fn only_hide_sends_the_developer_to_add_and_never_for_a_tracked_path() {
 }
 
 #[test]
+fn metacharacter_directory_hints_use_dash_c_when_usable_and_prose_otherwise() {
+    let holds = |line: &[u8], part: &[u8]| line.windows(part.len()).any(|at| at == part);
+    // Splits at the deepest component holding `*`, `?`, or `[`, so nonexistent subdirs
+    // under `app/[slug]` still enter the existing `app/[slug]`.
+    assert_eq!(
+        split_pattern_dir(b"app/[slug]/draft"),
+        Some((b"app/[slug]".to_vec(), b"draft".to_vec(), false))
+    );
+    assert_eq!(
+        split_pattern_dir(b"app/[slug]/sub/draft"),
+        Some((b"app/[slug]".to_vec(), b"sub/draft".to_vec(), false))
+    );
+    assert_eq!(
+        split_pattern_dir(b"app/*route*/?x/draft"),
+        Some((b"app/*route*/?x".to_vec(), b"draft".to_vec(), false))
+    );
+    assert_eq!(
+        split_pattern_dir(b"app/[slug]"),
+        Some((b"app/[slug]".to_vec(), b".".to_vec(), true))
+    );
+    assert_eq!(split_pattern_dir(b"plain/path"), None);
+
+    // Usable directory: offers `-C <quoted dir> dupe <cmd> -- <rel>`.
+    let line = newly_hidden(
+        b"app/[slug]/draft",
+        false,
+        Hiding::Hide,
+        || Standing::Something,
+        |dir| dir == b"app/[slug]",
+    );
+    assert!(
+        holds(
+            &line,
+            b"run from the root, 'git -C \"app/[slug]\" dupe add -- draft' versions it"
+        ),
+        "{}",
+        line.escape_ascii()
+    );
+    assert!(
+        holds(
+            &line,
+            b", or 'git -C \"app/[slug]\" dupe add -f -- draft' where Git refuses that as ignored, \
+              and 'git -C \"app/[slug]\" dupe unhide -- draft' stops hiding it"
+        ),
+        "{}",
+        line.escape_ascii()
+    );
+
+    // Leading `:` in relative tail becomes `./:colon`, and quotes/bangs in dir are shell-quoted.
+    let colon = newly_hidden(
+        b"app/[slug] it's!/:colon",
+        false,
+        Hiding::Hide,
+        || Standing::Something,
+        |dir| dir == b"app/[slug] it's!",
+    );
+    assert!(
+        holds(
+            &colon,
+            b"'git -C 'app/[slug] it'\\''s!' dupe add -- ./:colon'"
+        ),
+        "{}",
+        colon.escape_ascii()
+    );
+    assert!(
+        holds(
+            &colon,
+            b"'git -C 'app/[slug] it'\\''s!' dupe unhide -- ./:colon'"
+        ),
+        "{}",
+        colon.escape_ascii()
+    );
+
+    // Last component holding `[` (from `hide .`): `add` uses `./.` (G13 literal operand,
+    // refusing ignored paths as any other literal operand does), while `unhide` uses `.`.
+    let dot = newly_hidden(
+        b"app/[slug]",
+        false,
+        Hiding::Hide,
+        || Standing::Something,
+        |dir| dir == b"app/[slug]",
+    );
+    assert!(
+        holds(
+            &dot,
+            b"'git -C \"app/[slug]\" dupe add -- ./.' versions it, or 'git -C \"app/[slug]\" \
+              dupe add -f -- ./.' where Git refuses that as ignored, and 'git -C \"app/[slug]\" \
+              dupe unhide -- .' stops hiding it"
+        ),
+        "{}",
+        dot.escape_ascii()
+    );
+
+    // Unusable directory (e.g. nested repo, symlink, or missing dir): non-command prose,
+    // never an unrunnable `git dupe add/unhide -- "app/[slug]..."`.
+    for (tracked, hiding, standing) in [
+        (false, Hiding::Hide, Standing::Something),
+        (false, Hiding::Hide, Standing::Nothing),
+        (
+            false,
+            Hiding::Hide,
+            Standing::BeyondALink(b"app/[slug]".to_vec()),
+        ),
+        (false, Hiding::Add, Standing::Something),
+        (true, Hiding::Hide, Standing::Something),
+    ] {
+        let prose = newly_hidden(
+            b"app/[slug]/draft",
+            tracked,
+            hiding,
+            || standing.clone(),
+            |_| false,
+        );
+        assert!(
+            !holds(&prose, b"git dupe unhide"),
+            "{}",
+            prose.escape_ascii()
+        );
+        assert!(!holds(&prose, b"git -C "), "{}", prose.escape_ascii());
+        assert!(
+            holds(&prose, b"'git dupe add -- .gitdupe'"),
+            "{}",
+            prose.escape_ascii()
+        );
+    }
+
+    // `route_to_private_with` neutralizes `GIT_ICASE_PATHSPECS` and uses `-C` for bracketed dirs.
+    let icase_route = route_to_private_with(Some(b"notes"), true, |_| false);
+    assert!(
+        holds(
+            &icase_route,
+            b"run from the root, 'GIT_ICASE_PATHSPECS=0 git rm --cached -- notes' first, "
+        ),
+        "{}",
+        icase_route.escape_ascii()
+    );
+    let bracket_route = route_to_private_with(Some(b"app/[slug]/pub.txt"), true, |dir| {
+        dir == b"app/[slug]"
+    });
+    assert!(
+        holds(
+            &bracket_route,
+            b"'GIT_ICASE_PATHSPECS=0 git --no-literal-pathspecs rm --cached -- \":(literal)app/[slug]/pub.txt\"'"
+        ),
+        "{}",
+        bracket_route.escape_ascii()
+    );
+    assert!(
+        holds(
+            &bracket_route,
+            b"then 'git -C \"app/[slug]\" dupe add -- pub.txt' makes it private, or 'git -C \"app/[slug]\" dupe add -f -- pub.txt' where the project ignores it"
+        ),
+        "{}",
+        bracket_route.escape_ascii()
+    );
+    // When the bracketed directory itself is the refused path (e.g. a publicly tracked file
+    // replaced on disk by a directory), `route_to_private_with` offers `add -- ./.` (G13's
+    // literal operand) so it hides and stages the directory instead of printing an empty-scope
+    // hint.
+    let dot_route = route_to_private_with(Some(b"box[1]"), false, |dir| dir == b"box[1]");
+    assert!(
+        holds(
+            &dot_route,
+            b"then 'git -C \"box[1]\" dupe add -- ./.' makes it private, or 'git -C \"box[1]\" dupe add -f -- ./.' where the project ignores it"
+        ),
+        "{}",
+        dot_route.escape_ascii()
+    );
+
+    // Publicly tracked `.gitdupe` refusal neutralizes `GIT_ICASE_PATHSPECS` when active.
+    let empty = BTreeSet::new();
+    assert!(holds(
+        &refusal_line(Refusal::TracksGitdupe, false, &empty),
+        b"run 'git rm --cached .gitdupe' from the root first"
+    ));
+    assert!(holds(
+        &refusal_line(Refusal::TracksGitdupe, true, &empty),
+        b"run 'GIT_ICASE_PATHSPECS=0 git rm --cached -- .gitdupe' from the root first"
+    ));
+}
+
+#[test]
 fn the_route_to_private_names_the_deletion_and_then_add() {
     let holds = |line: &[u8], part: &[u8]| line.windows(part.len()).any(|at| at == part);
     let general = route_to_private(None);
@@ -215,4 +398,70 @@ fn a_fault_names_the_word_as_typed_on_one_line() {
     }
     assert!(Fault::Empty.text().starts_with(b"'' "));
     assert!(!Fault::Empty.text().contains(&b'\n'));
+}
+
+#[test]
+fn usable_dir_requires_a_real_directory_beyond_no_link_and_outside_any_nested_repo() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct Scratch(std::path::PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            let base = std::env::temp_dir();
+            let pid = std::process::id();
+            loop {
+                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = base.join(format!("git-dupe-hide-dir-{pid}-{n}"));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(err) => panic!("{}: {err}", path.display()),
+                }
+            }
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if let Err(err) = fs::remove_dir_all(&self.0)
+                && !std::thread::panicking()
+            {
+                panic!("cleanup failed for {}: {err}", self.0.display());
+            }
+        }
+    }
+
+    let scratch = Scratch::new();
+    let root = scratch.0.join("root");
+    fs::create_dir_all(root.join("app/[slug]")).unwrap();
+    fs::write(root.join("file"), b"").unwrap();
+    fs::create_dir_all(root.join("nested[/.git")).unwrap();
+    fs::create_dir_all(root.join("nested[/sub")).unwrap();
+    // Bare nested Git directory (`HEAD`, `objects/`, `refs/`) and reftable variant.
+    fs::create_dir_all(root.join("cache[1]/objects")).unwrap();
+    fs::create_dir_all(root.join("cache[1]/refs")).unwrap();
+    fs::create_dir_all(root.join("cache[1]/sub")).unwrap();
+    fs::write(root.join("cache[1]/HEAD"), b"ref: refs/heads/main\n").unwrap();
+    fs::create_dir_all(root.join("reftable[1]/objects")).unwrap();
+    fs::create_dir_all(root.join("reftable[1]/reftable")).unwrap();
+    fs::write(root.join("reftable[1]/HEAD"), b"ref: refs/heads/.invalid\n").unwrap();
+    fs::create_dir_all(scratch.0.join("elsewhere/[slug]")).unwrap();
+    let _ = crate::links_and_modes::symlink(scratch.0.join("elsewhere"), root.join("link"));
+
+    assert!(usable_dir(&root, b"app/[slug]"));
+    assert!(!usable_dir(&root, b"missing/[slug]"));
+    assert!(!usable_dir(&root, b"file"));
+    assert!(!usable_dir(&root, b"nested["));
+    assert!(!usable_dir(&root, b"nested[/sub"));
+    assert!(!usable_dir(&root, b"cache[1]"));
+    assert!(!usable_dir(&root, b"cache[1]/sub"));
+    assert!(!usable_dir(&root, b"reftable[1]"));
+    if root
+        .join("link")
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        assert!(!usable_dir(&root, b"link"));
+        assert!(!usable_dir(&root, b"link/[slug]"));
+    }
 }

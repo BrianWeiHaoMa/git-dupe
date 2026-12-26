@@ -67,42 +67,14 @@ pub enum Transfer {
     Fetch,
 }
 
-/// The dashed words S13 records, for each command, as options that take no value or only
-/// an attached one in every listed release, and so never the next word; `PULL` says why
-/// it leaves out two.
-const PUSH: [&[u8]; 30] = [
-    b"-v",
-    b"--verbose",
-    b"-q",
-    b"--quiet",
-    b"--all",
-    b"--branches",
-    b"--mirror",
-    b"-d",
-    b"--delete",
-    b"--tags",
-    b"-n",
-    b"--dry-run",
-    b"--porcelain",
-    b"-f",
-    b"--force",
-    b"--force-with-lease",
-    b"--force-if-includes",
-    b"--thin",
-    b"-u",
-    b"--set-upstream",
-    b"--progress",
-    b"--prune",
-    b"--no-verify",
-    b"--follow-tags",
-    b"--signed",
-    b"--atomic",
-    b"-4",
-    b"--ipv4",
-    b"-6",
-    b"--ipv6",
-];
+mod push_options;
 
+use push_options::{PUSH, clears_repo};
+pub use push_options::{push_words_read_plainly, pushes_delete, pushes_dry_run};
+
+/// The dashed words S13 records, for each command, as options that take no value or only
+/// an attached one in every listed release, and so never the next word; `PUSH` lives in
+/// `push_options`, and `PULL` says why it leaves out two.
 const FETCH: [&[u8]; 43] = [
     b"-v",
     b"--verbose",
@@ -296,12 +268,6 @@ fn hands_on_jobs(word: &[u8]) -> bool {
         Some(long) => !long.is_empty() && b"jobs".starts_with(long),
         None => word.len() > 1 && word.starts_with(b"-") && word.ends_with(b"j"),
     }
-}
-
-/// Whether `push` reads `word` as `--no-repo`, or may come to: the word or a prefix of it
-/// at least as long as `--no-r`.
-fn clears_repo(word: &[u8]) -> bool {
-    word.len() >= b"--no-r".len() && b"--no-repo".starts_with(word)
 }
 
 /// One record of the configuration: its key, and its value when it has one.
@@ -533,59 +499,90 @@ pub enum HandBackSource {
     Placeholder,
 }
 
-/// Whether `words` (those after `push`) contain `-n` or `--dry-run` before the first `--`.
-pub fn pushes_dry_run(words: &[&[u8]]) -> bool {
-    words
-        .iter()
-        .take_while(|&&word| word != b"--")
-        .any(|&word| matches!(word, b"-n" | b"--dry-run"))
+/// Parsed updating push refspec shared by typed and configured hand-back classification.
+enum ParsedRefspec<'a> {
+    Matching,
+    Multi {
+        dst: &'a [u8],
+    },
+    Single {
+        source: &'a [u8],
+        dst: &'a [u8],
+        wildcard: bool,
+    },
 }
 
-/// Whether `words` (those after `push`) contain `-d` or `--delete` before the first `--`.
-pub fn pushes_delete(words: &[&[u8]]) -> bool {
-    words
-        .iter()
-        .take_while(|&&word| word != b"--")
-        .any(|&word| matches!(word, b"-d" | b"--delete"))
+/// Parses an updating push refspec, rejecting deletions (`:dst`), negative specs (`^…`),
+/// and malformed empty destinations (`src:`).
+fn parse_push_refspec(spec: &[u8]) -> Option<ParsedRefspec<'_>> {
+    let raw = spec.strip_prefix(b"+").unwrap_or(spec);
+    if raw == b":" {
+        return Some(ParsedRefspec::Matching);
+    }
+    if raw.starts_with(b"^") {
+        return None;
+    }
+    if let Some(after_slash) = raw.strip_prefix(b":/") {
+        let colon = after_slash.iter().position(|&byte| byte == b':')?;
+        let dst = &after_slash[colon + 1..];
+        return (!dst.is_empty()).then_some(ParsedRefspec::Multi { dst });
+    }
+    let (source, dst) = match raw.iter().position(|&byte| byte == b':') {
+        Some(at) => (&raw[..at], &raw[at + 1..]),
+        None => (raw, raw),
+    };
+    if source.is_empty() || dst.is_empty() {
+        return None;
+    }
+    Some(ParsedRefspec::Single {
+        source,
+        dst,
+        wildcard: raw.contains(&b'*'),
+    })
 }
 
-/// How one push refspec classifies for hand-back: `Single(source)` for a single non-wildcard
-/// update whose source holds no colon, `Multi` for a matching refspec (`:` or `+:`) or a
-/// colon-bearing revision expression (`:/msg:dst`), or `None` for a deletion, negative, or
-/// wildcard refspec.
+/// How one typed push refspec classifies for hand-back: `Single(source)` for a single
+/// non-wildcard update whose source holds no colon, `Multi` for `:` or `:/msg:dst`, or
+/// `None` for a deletion, negative, or wildcard refspec.
 enum RefspecKind<'a> {
     Single(&'a [u8]),
     Multi,
 }
 
 fn classify_push_refspec(spec: &[u8]) -> Option<RefspecKind<'_>> {
-    let raw = spec.strip_prefix(b"+").unwrap_or(spec);
-    if raw == b":" {
-        return Some(RefspecKind::Multi);
-    }
-    if raw.starts_with(b"^") || raw.contains(&b'*') {
+    if spec.contains(&b'*') {
         return None;
     }
-    if let Some(after_slash) = raw.strip_prefix(b":/") {
-        let colon = after_slash.iter().position(|&byte| byte == b':')?;
-        let dst = &after_slash[colon + 1..];
-        return (!dst.is_empty()).then_some(RefspecKind::Multi);
+    match parse_push_refspec(spec)? {
+        ParsedRefspec::Matching | ParsedRefspec::Multi { .. } => Some(RefspecKind::Multi),
+        ParsedRefspec::Single {
+            source,
+            wildcard: false,
+            ..
+        } => Some(RefspecKind::Single(source)),
+        ParsedRefspec::Single { wildcard: true, .. } => None,
     }
-    let (source, dst) = match raw.iter().position(|&byte| byte == b':') {
-        Some(at) => (&raw[..at], Some(&raw[at + 1..])),
-        None => (raw, None),
-    };
-    if source.is_empty() || dst == Some(b"") {
-        return None;
+}
+
+/// Whether a configured `remote.<name>.push` value can update a branch (not a deletion
+/// `:dst`, negative `^…`, malformed `src:`, or tag-only `refs/tags/…` destination),
+/// including branch wildcard refspecs such as `refs/heads/*:refs/heads/*` (`Holds/G18`
+/// entry 4).
+fn is_configured_push_update(spec: &[u8]) -> bool {
+    match parse_push_refspec(spec) {
+        Some(ParsedRefspec::Matching) => true,
+        Some(ParsedRefspec::Multi { dst } | ParsedRefspec::Single { dst, .. }) => {
+            !dst.starts_with(b"refs/tags/")
+        }
+        None => false,
     }
-    Some(RefspecKind::Single(source))
 }
 
 /// The source a hand-back hint names for a `push` with `words` (those after `push`) to
 /// `remote`, given the configuration's `records`. `None` when `words` are not read plainly,
-/// when `-d`/`--delete` or a deletion (`:dst`), negative (`^…`), or wildcard (`*`) refspec
-/// is present, when configured `remote.<remote>.push` holds only deletions/wildcards, or
-/// when `--tags` alone sends no branch.
+/// when `-d`/`--delete` or a typed deletion (`:dst`), negative (`^…`), or wildcard (`*`)
+/// refspec is present, when configured `remote.<remote>.push` holds only deletions or
+/// non-updating specs, or when `--tags` alone sends no branch.
 pub fn hand_back_source(
     records: &[Record<'_>],
     remote: &[u8],
@@ -659,7 +656,7 @@ pub fn hand_back_source(
     if !configured_specs.is_empty() {
         let any_update = configured_specs
             .iter()
-            .any(|spec| classify_push_refspec(spec).is_some());
+            .any(|spec| is_configured_push_update(spec));
         return any_update.then_some(HandBackSource::Placeholder);
     }
     if push_default_is_matching(records) {

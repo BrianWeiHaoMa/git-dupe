@@ -12,57 +12,37 @@ fn words<'a>(typed: &[&'a str]) -> Vec<&'a [u8]> {
 }
 
 #[test]
-fn hand_back_source_carries_single_refspec_and_withholds_deletions_or_wildcards() {
+fn hand_back_source_carries_single_refspec_and_multi_ref_placeholders() {
     let empty = records(&[]);
-    // No refspec: HEAD by default.
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&[])),
-        Some(HandBackSource::Head)
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin"])),
-        Some(HandBackSource::Head)
-    );
-    // Single non-wildcard refspec carries its non-empty source (with leading `+` stripped).
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "HEAD"])),
-        Some(HandBackSource::Head)
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["-u", "origin", "HEAD"])),
-        Some(HandBackSource::Head)
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "HEAD:main"])),
-        Some(HandBackSource::Head)
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "+HEAD:main"])),
-        Some(HandBackSource::Head)
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "main"])),
-        Some(HandBackSource::Named(b"main".to_vec()))
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "topic:main"])),
-        Some(HandBackSource::Named(b"topic".to_vec()))
-    );
-    assert_eq!(
-        hand_back_source(&empty, b"origin", &words(&["origin", "+topic:main"])),
-        Some(HandBackSource::Named(b"topic".to_vec()))
-    );
-    assert_eq!(
-        hand_back_source(
-            &empty,
-            b"origin",
-            &words(&["--", "origin", "refs/heads/topic:refs/heads/main"])
+    for typed in [
+        &[][..],
+        &["origin"],
+        &["origin", "HEAD"],
+        &["-u", "origin", "HEAD"],
+        &["origin", "HEAD:main"],
+        &["origin", "+HEAD:main"],
+    ] {
+        assert_eq!(
+            hand_back_source(&empty, b"origin", &words(typed)),
+            Some(HandBackSource::Head),
+            "{typed:?}"
+        );
+    }
+    for (typed, name) in [
+        (&["origin", "main"][..], &b"main"[..]),
+        (&["origin", "topic:main"], b"topic"),
+        (&["origin", "+topic:main"], b"topic"),
+        (
+            &["--", "origin", "refs/heads/topic:refs/heads/main"],
+            b"refs/heads/topic",
         ),
-        Some(HandBackSource::Named(b"refs/heads/topic".to_vec()))
-    );
-
-    // Multi-ref flags, matching `:`, colon-bearing rev `:/msg:dst`, multiple refspecs,
-    // `remote.<r>.push`, or `push.default=matching`: `<branch>` placeholder.
+    ] {
+        assert_eq!(
+            hand_back_source(&empty, b"origin", &words(typed)),
+            Some(HandBackSource::Named(name.to_vec())),
+            "{typed:?}"
+        );
+    }
     for typed in [
         &["--all"][..],
         &["--all", "origin"],
@@ -80,32 +60,27 @@ fn hand_back_source_carries_single_refspec_and_withholds_deletions_or_wildcards(
         );
     }
     let matching = records(&[("push.default", Some("matching"))]);
-    assert_eq!(
-        hand_back_source(&matching, b"origin", &words(&[])),
-        Some(HandBackSource::Placeholder)
-    );
-    assert_eq!(
-        hand_back_source(&matching, b"origin", &words(&["origin"])),
-        Some(HandBackSource::Placeholder)
-    );
+    for typed in [&[][..], &["origin"]] {
+        assert_eq!(
+            hand_back_source(&matching, b"origin", &words(typed)),
+            Some(HandBackSource::Placeholder)
+        );
+    }
+}
+
+#[test]
+fn hand_back_source_handles_configured_push_refspecs_and_withholds_non_branch_or_non_plain() {
+    let empty = records(&[]);
     let configured_push = records(&[(
         "remote.origin.push",
         Some("refs/heads/topic:refs/heads/main"),
     )]);
-    assert_eq!(
-        hand_back_source(&configured_push, b"origin", &words(&["origin"])),
-        Some(HandBackSource::Placeholder)
-    );
-    assert_eq!(
-        hand_back_source(&configured_push, b"origin", &words(&[])),
-        Some(HandBackSource::Placeholder)
-    );
-    // Configured deletion-only `remote.<r>.push` withholds hand-back.
-    let configured_delete = records(&[("remote.origin.push", Some(":main"))]);
-    assert_eq!(
-        hand_back_source(&configured_delete, b"origin", &words(&["origin"])),
-        None
-    );
+    for typed in [&[][..], &["origin"]] {
+        assert_eq!(
+            hand_back_source(&configured_push, b"origin", &words(typed)),
+            Some(HandBackSource::Placeholder)
+        );
+    }
     // An explicit single refspec overrides `remote.<r>.push`.
     assert_eq!(
         hand_back_source(
@@ -115,17 +90,56 @@ fn hand_back_source_carries_single_refspec_and_withholds_deletions_or_wildcards(
         ),
         Some(HandBackSource::Head)
     );
-    // Dry-run and delete flag detection stop at `--`.
-    assert!(pushes_dry_run(&words(&["--dry-run", "origin/main"])));
-    assert!(pushes_dry_run(&words(&["-n", "origin/main"])));
-    assert!(!pushes_dry_run(&words(&["origin/main"])));
-    assert!(!pushes_dry_run(&words(&["--", "-n"])));
-    assert!(pushes_delete(&words(&["--delete", "origin/main"])));
-    assert!(pushes_delete(&words(&["-d", "origin/main"])));
-    assert!(!pushes_delete(&words(&["origin/main"])));
-    assert!(!pushes_delete(&words(&["--", "-d"])));
-
-    // Deletions, wildcards, negative refspecs, `--tags` alone, and non-plain options: withheld.
+    // Configured branch-updating wildcards keep hand-back with `<branch>` (`Holds/G18` entry 4).
+    for wildcard in [
+        "refs/heads/*:refs/heads/*",
+        "+refs/heads/*:refs/heads/*",
+        "refs/heads/*",
+        "refs/tags/v1:refs/heads/main",
+        ":",
+        "+:",
+    ] {
+        let cfg = records(&[("remote.origin.push", Some(wildcard))]);
+        assert_eq!(
+            hand_back_source(&cfg, b"origin", &words(&["origin"])),
+            Some(HandBackSource::Placeholder),
+            "configured wildcard {wildcard}"
+        );
+        assert_eq!(
+            hand_back_source(&cfg, b"origin", &words(&[])),
+            Some(HandBackSource::Placeholder),
+            "bare push with configured {wildcard}"
+        );
+    }
+    // Mixed negative + branch wildcard update still updates.
+    let mixed = records(&[
+        ("remote.origin.push", Some("^refs/heads/skip")),
+        ("remote.origin.push", Some("refs/heads/*:refs/heads/*")),
+    ]);
+    assert_eq!(
+        hand_back_source(&mixed, b"origin", &words(&["origin"])),
+        Some(HandBackSource::Placeholder)
+    );
+    // Configured deletion-only, negative-only, or tag-only refspecs withhold hand-back.
+    for withheld in [
+        ":main",
+        "+:main",
+        ":refs/heads/*",
+        "main:",
+        "^refs/heads/skip",
+        "refs/tags/*:refs/tags/*",
+        "+refs/tags/*:refs/tags/*",
+        "refs/tags/*",
+        "refs/heads/*:refs/tags/*",
+    ] {
+        let cfg = records(&[("remote.origin.push", Some(withheld))]);
+        assert_eq!(
+            hand_back_source(&cfg, b"origin", &words(&["origin"])),
+            None,
+            "configured {withheld}"
+        );
+    }
+    // Typed deletions, wildcards, negative specs, `--tags` alone, and non-plain options: withheld.
     for typed in [
         &["origin", ":main"][..],
         &["origin", "+:main"],
@@ -148,6 +162,37 @@ fn hand_back_source_carries_single_refspec_and_withholds_deletions_or_wildcards(
 }
 
 #[test]
+fn pushes_dry_run_is_last_wins_and_pushes_delete_skips_repo_value() {
+    assert!(pushes_dry_run(&words(&["--dry-run", "origin/main"])));
+    assert!(pushes_dry_run(&words(&["-n", "origin/main"])));
+    assert!(pushes_dry_run(&words(&["--no-dry-run", "-n", "origin"])));
+    assert!(pushes_dry_run(&words(&[
+        "-n",
+        "--no-dry-run",
+        "--dry-run",
+        "origin"
+    ])));
+    assert!(pushes_dry_run(&words(&["-n", "--", "--no-dry-run"])));
+    assert!(pushes_dry_run(&words(&["--repo", "origin", "-n"])));
+    assert!(pushes_dry_run(&words(&["--repo", "-n", "-n", "origin"])));
+    assert!(!pushes_dry_run(&words(&["origin/main"])));
+    assert!(!pushes_dry_run(&words(&["--", "-n"])));
+    assert!(!pushes_dry_run(&words(&["-n", "--no-dry-run", "origin"])));
+    assert!(!pushes_dry_run(&words(&[
+        "--dry-run",
+        "--no-dry-run",
+        "origin"
+    ])));
+    assert!(!pushes_dry_run(&words(&["--repo", "-n"])));
+    assert!(pushes_delete(&words(&["--delete", "origin/main"])));
+    assert!(pushes_delete(&words(&["-d", "origin/main"])));
+    assert!(pushes_delete(&words(&["--delete", "-vv"])));
+    assert!(!pushes_delete(&words(&["origin/main"])));
+    assert!(!pushes_delete(&words(&["--", "-d"])));
+    assert!(!pushes_delete(&words(&["--repo", "-d"])));
+}
+
+#[test]
 fn push_looks_like_ref_splits_configured_remote_and_excludes_configured_slash_remotes() {
     let origin = records(&[("remote.origin.url", Some("/srv/private.git"))]);
     assert_eq!(
@@ -158,13 +203,11 @@ fn push_looks_like_ref_splits_configured_remote_and_excludes_configured_slash_re
         push_looks_like_ref(&origin, b"origin/feature/x"),
         Some((&b"origin"[..], &b"feature/x"[..]))
     );
-    // Pushurl alone still configures the remote.
     let pushurl = records(&[("remote.up.pushurl", Some("/srv/private.git"))]);
     assert_eq!(
         push_looks_like_ref(&pushurl, b"up/main"),
         Some((&b"up"[..], &b"main"[..]))
     );
-    // Unconfigured prefix, empty prefix, empty suffix, or no slash: None.
     for word in [
         &b"other/main"[..],
         b"origin/",
@@ -175,7 +218,6 @@ fn push_looks_like_ref_splits_configured_remote_and_excludes_configured_slash_re
     ] {
         assert_eq!(push_looks_like_ref(&origin, word), None, "{word:?}");
     }
-    // A literal configured remote or group named `origin/main` suppresses the hint.
     let literal_remote = records(&[
         ("remote.origin.url", Some("/srv/a.git")),
         ("remote.origin/main.url", Some("/srv/b.git")),
@@ -186,10 +228,58 @@ fn push_looks_like_ref_splits_configured_remote_and_excludes_configured_slash_re
         ("remotes.origin/main", Some("origin")),
     ]);
     assert_eq!(push_looks_like_ref(&literal_group, b"origin/main"), None);
-    // A remote key without a URL/pushurl does not trigger.
     let no_url = records(&[(
         "remote.origin.fetch",
         Some("+refs/heads/*:refs/remotes/origin/*"),
     )]);
     assert_eq!(push_looks_like_ref(&no_url, b"origin/main"), None);
+}
+
+#[test]
+fn push_words_read_plainly_accepts_known_long_attached_negated_and_plain_repo_alone() {
+    for plain in [
+        &[][..],
+        &["origin"],
+        &["-v", "-n", "origin"],
+        &["--dry-run", "--no-dry-run", "origin"],
+        &["--no-verify", "origin"],
+        &["--repo=origin"],
+        &["--repo", "origin"],
+        &["--repo", "-n", "-n", "origin"],
+        &["--repo=origin", "--no-repo"],
+        &["--recurse-submodules=check", "origin", "main"],
+        &["--force-with-lease=main", "origin"],
+        &["--push-option=ci.skip", "origin"],
+        &["-oci.skip=value", "-n", "origin"],
+        &["--", "-vv", "backup"],
+    ] {
+        assert!(
+            push_words_read_plainly(&words(plain)),
+            "expected plain: {plain:?}"
+        );
+    }
+    for not_plain in [
+        &["-vv", "backup"][..],
+        &["-nv", "origin", "main"],
+        &["-qv", "backup"],
+        &["--dry-r"],
+        &["-n", "--no-dry-r"],
+        &["-n", "--no-d"],
+        &["--rep=backup"],
+        &["--re=backup"],
+        &["--r=backup"],
+        &["--repo"],
+        &["--repo", "--", "origin"],
+        &["--repo", "--no-repo"],
+        &["--repo", "-o", "origin"],
+        &["-o", "ci.skip", "origin"],
+        &["-nooption=value", "origin"],
+        &["-dooption=value", "origin"],
+        &["--unknown-option", "origin"],
+    ] {
+        assert!(
+            !push_words_read_plainly(&words(not_plain)),
+            "expected non-plain: {not_plain:?}"
+        );
+    }
 }

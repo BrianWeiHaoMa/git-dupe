@@ -48,6 +48,28 @@ Every change a user of git-dupe would notice, newest first, in the form of
   instead of expanding to the current directory or workspace root; `-h`/`--help` before
   `--`, option values, `clean`'s operands, operand-free forms, and explicit `.`/`./` keep
   their existing behavior.
+- Failed `git dupe push` retry hints now name a concrete remote only when push options
+  before `--` are read plainly (falling back to the `<remote>` placeholder for bundled
+  options such as `-vv` or `-nv`, abbreviations such as `--rep=`, `--dry-r`, or
+  `--no-dry-r`, or unknown options), suppress branch-publishing hints whenever `-d` or
+  `--delete` is present, require bare pushes' effective push remote to match
+  `branch.<name>.remote` before offering the upstream-mismatch hint (honoring
+  `remote.pushDefault` and `branch.<name>.pushRemote`), preserve `--dry-run` on plain
+  preview first pushes (last-wins over `-n`, `--dry-run`, and `--no-dry-run`), include
+  branch-switch guidance on bare rejected-push hints, and keep the linked-worktree
+  hand-back hint with `<branch>` when `remote.<name>.push` holds branch-updating wildcard
+  refspecs such as `refs/heads/*:refs/heads/*` (while withholding it for tag-only ones).
+- POSIX-shell pathspec commands offered by `clone`, settle's tracked-by-both warning,
+  `add`'s publicly-tracked refusal, and the publicly-tracked `.gitdupe` refusal now
+  neutralize `GIT_ICASE_PATHSPECS` for that command when it is active in the caller's
+  environment (`GIT_ICASE_PATHSPECS=0 git ...`), so executing an offered command touches
+  only the exact named spelling while user-typed passthrough commands continue honoring
+  `GIT_ICASE_PATHSPECS`.
+- `git dupe hide` (and `add` when hiding a new directory or refusing a publicly tracked
+  path) inside a `-C` directory whose path holds `*`, `?`, or `[` now offers runnable
+  `git -C <dir> dupe ...` commands from the root (using `./.` for `add` on the directory
+  itself, or `.gitdupe` edit prose when `-C` would cross a symlink or enter a nested or
+  bare repository) instead of unrunnable root-relative paths that exit 129.
 
 ## [0.7.0] - 2026-12-25
 

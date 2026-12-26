@@ -70,16 +70,28 @@ status are unchanged:
 
 A push given <remote>/<refspec> alone that exits 128, where <remote> is a
 configured private remote, <remote>/<refspec> is neither a configured remote
-nor an existing local path, and the push options are read plainly without -d or
---delete, gets a hint naming git dupe push <remote> <refspec> (preserving
---dry-run when typed). A
-push or pull on a branch with no upstream, or a push to an upstream of another
-name, gets its hint where Git refuses it given no refspec and either no remote
-or the branch's own: its branch.<name>.remote, or, for a push where that is
-unset, the only remote configured, else origin. One from a detached HEAD gets
-its hint where it fails given no refspec. A pull gets either only where it
-exits 1: given a URL or a path, it merges the remote's HEAD, and where it
-cannot, it exits 128.
+nor an existing local path, and every option before -- is one git-dupe lists
+as taking no value (without -d or --delete), gets a hint naming git dupe push
+<remote> <refspec> (preserving --dry-run when typed) ahead of the push hints
+below. A push or pull on a branch with no upstream, or a push to an upstream
+of another name, gets its hint where Git refuses it given no refspec and
+either no remote or the branch's own: its branch.<name>.remote, or, for a
+push where that is unset, the only remote configured, else origin. On a bare
+push, the upstream-mismatch hint requires Git's effective push remote to equal
+branch.<name>.remote (so remote.pushDefault or branch.<name>.pushRemote naming
+another remote gets none). When push options before -- are read plainly for
+retry hints (known value-free flags, --no-* negations other than abbreviated
+--no-dry-run, long options holding = other than abbreviated --repo=, attached
+-o<opt>=<val>, or --repo with a plain value), the no-upstream push hint
+preserves --dry-run whenever the last of -n, --dry-run, and --no-dry-run
+before -- is -n or --dry-run. When push options before -- are not read plainly
+(for example bundled flags such as -vv or -nv, abbreviations such as --rep=,
+--dry-r, or --no-dry-r, or unknown options), the no-upstream,
+upstream-mismatch, detached-HEAD, and rejected-push hints use the placeholder
+<remote> (and omit --dry-run) instead of naming a concrete remote or bare git
+dupe pull. One from a detached HEAD gets its hint where it fails given no
+refspec. A pull gets either only where it exits 1: given a URL or a path, it
+merges the remote's HEAD, and where it cannot, it exits 128.
 
 A push that exits 1, where the one URL it sends to, the remote's pushurl where
 one is set, else its url, or the path typed in place of a remote, names the
@@ -92,9 +104,13 @@ which sends the branch to a branch of a name no branch or tag there has, and
 git dupe merge <name>, run in that worktree, which takes it: by default Git
 refuses a push to the branch a worktree has checked out, the one a worktree
 attached from its private repository tracks. A deletion push (-d, --delete, or
-:dst), a wildcard refspec, or a push among whose options is one git-dupe does
-not list as taking no value, a bundle of them, or --repo, any of which may
-change where Git sends it, gets the hint that names git dupe pull.
+:dst), a typed wildcard refspec, a remote.<name>.push key whose every value
+deletes or targets only refs/tags/ (a configured branch-updating wildcard
+remote.<name>.push such as refs/heads/*:refs/heads/* keeps the hand-back hint
+with <branch>), or a push among whose options is one git-dupe does not list as
+taking no value, a bundle of them, or --repo, any of which may change where
+Git sends it, gets the hint that names git dupe pull (using the placeholder
+<remote> when its options are not read plainly).
 
 While a rebase stands stopped, a failed pull gets the rebase's hint ahead of
 any other, a cherry-pick or revert gets no in-progress pick hint, and a commit

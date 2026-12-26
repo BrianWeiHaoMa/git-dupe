@@ -75,7 +75,9 @@ pub use man::{
     holds_a_line_of_the_general_text, lines_of, manpage, page_texts_present, shown_by_man,
     shown_under, text_present, texts_present,
 };
-pub use offered::{names_a_way_out, run_as_offered, runs_as_offered, runs_as_offered_under};
+pub use offered::{
+    names_a_way_out, run_as_offered, runs_as_offered, runs_as_offered_under, runs_as_offered_with,
+};
 pub use output::{
     End, Output, holds, lines_in_order, names, names_number, names_path,
     names_the_route_to_private, offered, records, refusal, warnings_in_any_order,

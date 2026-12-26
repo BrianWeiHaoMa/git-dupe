@@ -59,19 +59,43 @@ pub fn top_glob_exclude_exact(path: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Whether a received `GIT_ICASE_PATHSPECS` value enables case-insensitive pathspecs (or
+/// is an unrecognized non-empty value that Git refuses unless overridden): unset, empty,
+/// and Git's false spellings (`0`, `false`, `no`, `off`, ASCII case-insensitively) are
+/// inactive; any other value is treated as active so offered commands override it safely.
+pub fn icase_active(value: Option<&[u8]>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    !value.is_empty()
+        && !value.eq_ignore_ascii_case(b"0")
+        && !value.eq_ignore_ascii_case(b"false")
+        && !value.eq_ignore_ascii_case(b"no")
+        && !value.eq_ignore_ascii_case(b"off")
+}
+
 /// The command a line offers to be typed, from the root, to run Git's `words` on the
 /// root-relative `path` alone (G25): `git <words> -- <path>`, the path written as a shell
 /// reads it back as one word. Where Git would read a leading `:` as magic, or `*`, `?`,
 /// `[`, or `\` as a pattern that names other paths too, the path is `:(literal)<path>`, and
 /// `--no-literal-pathspecs` goes before the words, because a developer's own
 /// `GIT_LITERAL_PATHSPECS` governs what they type (G19) and would read that magic as part of
-/// the path; a glob setting yields to `literal`. A plain path needs neither, and a literal
-/// setting reads it as it stands.
-pub fn offered_command(words: &[u8], path: &[u8]) -> Vec<u8> {
+/// the path; a glob setting yields to `literal`. When `icase` is true (`GIT_ICASE_PATHSPECS`
+/// active in the caller's environment), `GIT_ICASE_PATHSPECS=0 ` precedes `git` (for every
+/// path, digits-only included, because Git also rejects `GIT_LITERAL_PATHSPECS=1` beside
+/// `GIT_ICASE_PATHSPECS=1`) so executing the offered POSIX-shell command selects only the
+/// exact named spelling while user-typed passthrough commands keep honoring it (G19, G25,
+/// `Product` seventh limit).
+pub fn offered_command(words: &[u8], path: &[u8], icase: bool) -> Vec<u8> {
     let read_otherwise = path.starts_with(b":")
         || path
             .iter()
             .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b'\\'));
+    let prefix: &[u8] = if icase {
+        b"GIT_ICASE_PATHSPECS=0 "
+    } else {
+        b""
+    };
     let (global, pathspec): (&[u8], Vec<u8>) = if read_otherwise {
         (
             b"--no-literal-pathspecs ",
@@ -80,7 +104,15 @@ pub fn offered_command(words: &[u8], path: &[u8]) -> Vec<u8> {
     } else {
         (b"", path.to_vec())
     };
-    [b"git ", global, words, b" -- ", &shell_word(&pathspec)].concat()
+    [
+        prefix,
+        b"git ",
+        global,
+        words,
+        b" -- ",
+        &shell_word(&pathspec),
+    ]
+    .concat()
 }
 
 #[cfg(test)]
@@ -89,8 +121,36 @@ mod tests {
     use crate::links_and_modes::names_every_byte_string;
 
     #[test]
+    fn icase_active_treats_unset_empty_and_false_spellings_as_inactive() {
+        for inactive in [
+            None,
+            Some(&b""[..]),
+            Some(b"0"),
+            Some(b"false"),
+            Some(b"FALSE"),
+            Some(b"no"),
+            Some(b"No"),
+            Some(b"off"),
+            Some(b"OFF"),
+        ] {
+            assert!(!icase_active(inactive), "{inactive:?}");
+        }
+        for active in [
+            Some(&b"1"[..]),
+            Some(b"true"),
+            Some(b"TRUE"),
+            Some(b"yes"),
+            Some(b"on"),
+            Some(b"2"),
+            Some(b"garbage"),
+        ] {
+            assert!(icase_active(active), "{active:?}");
+        }
+    }
+
+    #[test]
     fn an_offered_pathspec_is_literal_only_where_git_would_read_it_otherwise() {
-        let offered = |path: &[u8]| offered_command(b"rm --cached", path);
+        let offered = |path: &[u8]| offered_command(b"rm --cached", path, false);
         for plain in [&b"notes"[..], b"-x", b"a:b", b"caf\xe9"] {
             assert_eq!(
                 offered(plain),
@@ -119,8 +179,27 @@ mod tests {
             );
         }
         assert_eq!(
-            offered_command(b"dupe restore", b"star*.txt"),
+            offered_command(b"dupe restore", b"star*.txt", false),
             b"git --no-literal-pathspecs dupe restore -- \":(literal)star*.txt\""
+        );
+        // With `GIT_ICASE_PATHSPECS` active, every offered pathspec command (including
+        // digits-only names that would otherwise fail beside `GIT_LITERAL_PATHSPECS=1`)
+        // neutralizes `GIT_ICASE_PATHSPECS` for that invocation alone.
+        assert_eq!(
+            offered_command(b"dupe restore", b"notes", true),
+            b"GIT_ICASE_PATHSPECS=0 git dupe restore -- notes"
+        );
+        assert_eq!(
+            offered_command(b"rm --cached", b"123", true),
+            b"GIT_ICASE_PATHSPECS=0 git rm --cached -- 123"
+        );
+        assert_eq!(
+            offered_command(b"dupe restore", b"star*.txt", true),
+            b"GIT_ICASE_PATHSPECS=0 git --no-literal-pathspecs dupe restore -- \":(literal)star*.txt\""
+        );
+        assert_eq!(
+            offered_command(b"dupe commit", b"two $words/Notes", true),
+            b"GIT_ICASE_PATHSPECS=0 git dupe commit -- \"two \\$words/Notes\""
         );
     }
 

@@ -13,6 +13,18 @@ use crate::guards::places::Worktree;
 use crate::guards::quoted::shell_word;
 use crate::guards::transfer::HandBackSource;
 
+/// How the rejected-push hint (`Holds/G18` entry 5) names the destination that rejected
+/// the push.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rejected {
+    /// Plain words given no repository: bare `git dupe pull` and `git dupe fetch`.
+    Default,
+    /// Plain words given a repository word: names that destination.
+    Named(Vec<u8>),
+    /// Words not read plainly: uses placeholder `<remote>` rather than guessing a remote.
+    Placeholder,
+}
+
 /// The hint after a failed `push` whose configuration chooses no remote: true whichever
 /// remote Git took, the only one of another name included, so it never says that none
 /// exists.
@@ -26,10 +38,11 @@ pub const NO_REMOTE_CHOSEN: &[u8] = b"to push private history, 'git dupe remote 
 /// than the upstream's or before the branch has one, leaves the condition false and the
 /// line true; given a repository, `rejected` names it.
 pub const REJECTED: &[u8] = b"where a private push is rejected because the branch's upstream \
-    holds commits the branch lacks, 'git dupe pull', or 'git dupe fetch' and then a merge or \
-    rebase, brings them here before the next push, a pull of branches that have diverged \
-    only once it is told how to reconcile them; plain 'git pull' and 'git fetch' act on the \
-    project's repository";
+    holds commits the branch lacks, 'git dupe pull', run on the branch the push sent \
+    ('git dupe switch <branch>' first where HEAD is on another), or 'git dupe fetch' and \
+    then a merge or rebase, brings them here before the next push, a pull of branches that \
+    have diverged only once it is told how to reconcile them; plain 'git pull' and \
+    'git fetch' act on the project's repository";
 
 /// The hint after a `pull` that exited 1 on a branch with no upstream.
 pub const NOT_TRACKING: &[u8] = b"the current private branch has no upstream to pull from: \
@@ -67,14 +80,32 @@ pub const UNRECONCILED: &[u8] = b"where a private pull finds divergent branches,
     rebase, and 'git dupe config pull.ff only' take only a fast-forward; plain \
     'git config' acts on the project's repository";
 
-/// The hint after a `push` that exited 128 on a branch with no upstream, naming the
-/// remote Git takes and `HEAD` for the branch, whose own name a tag or another ref may
-/// share.
-pub fn no_upstream(remote: &[u8]) -> Vec<u8> {
+fn push_upstream_clause(remote: Option<&[u8]>, dry_run: bool) -> Vec<u8> {
+    let (flag, effect): (&[u8], &[u8]) = if dry_run {
+        (b"--dry-run ", b" previews pushing it and setting one")
+    } else {
+        (b"", b" pushes it and sets one")
+    };
     [
-        &b"the current private branch has no upstream: 'git dupe push -u "[..],
-        &offered_remote(remote),
-        b" HEAD' pushes it and sets one; plain 'git push' acts on the project's repository",
+        &b"'git dupe push "[..],
+        flag,
+        b"-u ",
+        &offered_remote_or_placeholder(remote),
+        b" HEAD'",
+        effect,
+    ]
+    .concat()
+}
+
+/// The hint after a `push` that exited 128 on a branch with no upstream, naming the
+/// remote Git takes (or `<remote>` when options were not read plainly) and `HEAD` for the
+/// branch, whose own name a tag or another ref may share. Preserves `--dry-run` on preview
+/// pushes and describes it as a preview.
+pub fn no_upstream(remote: Option<&[u8]>, dry_run: bool) -> Vec<u8> {
+    [
+        &b"the current private branch has no upstream: "[..],
+        &push_upstream_clause(remote, dry_run),
+        b"; plain 'git push' acts on the project's repository",
     ]
     .concat()
 }
@@ -82,13 +113,12 @@ pub fn no_upstream(remote: &[u8]) -> Vec<u8> {
 /// The hint after a `push` that exited 128 on a branch with no commit and no upstream:
 /// the push of `no_upstream` once a commit gives it something to push, which `commit`
 /// makes only of something staged.
-pub fn unborn(remote: &[u8]) -> Vec<u8> {
+pub fn unborn(remote: Option<&[u8]>, dry_run: bool) -> Vec<u8> {
     [
         &b"the current private branch has no commit yet and no upstream: once something is \
-            staged, 'git dupe commit' makes its first commit, and then 'git dupe push -u "[..],
-        &offered_remote(remote),
-        b" HEAD' pushes it and sets one; plain 'git commit' and 'git push' act on the \
-            project's repository",
+            staged, 'git dupe commit' makes its first commit, and then "[..],
+        &push_upstream_clause(remote, dry_run),
+        b"; plain 'git commit' and 'git push' act on the project's repository",
     ]
     .concat()
 }
@@ -96,17 +126,25 @@ pub fn unborn(remote: &[u8]) -> Vec<u8> {
 /// The hint after a `push` that exited 128 on a branch whose upstream has another name,
 /// naming the upstream by the raw value of `merge`, `refs/heads/` kept: the short name
 /// Git's advice writes is ambiguous where the remote has a tag of that name. Neither push
-/// has a source on a branch with no commit, which the line's condition leaves out.
-pub fn other_name(remote: &[u8], merge: &[u8]) -> Vec<u8> {
-    let remote = offered_remote(remote);
+/// has a source on a branch with no commit, which the line's condition leaves out. When
+/// options were not read plainly (`remote` is `None`), the upstream claim is conditioned on
+/// the push having targeted the branch's upstream remote.
+pub fn other_name(remote: Option<&[u8]>, merge: &[u8]) -> Vec<u8> {
+    let condition: &[u8] = if remote.is_some() {
+        b"where the branch has a commit, 'git dupe push "
+    } else {
+        b"where the push targeted the branch's upstream remote and the branch has a commit, \
+          'git dupe push "
+    };
+    let remote = offered_remote_or_placeholder(remote);
     let to_the_upstream = if merge.is_empty() || merge.iter().any(u8::is_ascii_control) {
         b"HEAD:<upstream>".to_vec()
     } else {
         shell_word(&[&b"HEAD:"[..], merge].concat())
     };
     [
-        &b"the upstream of the current private branch has another name than the branch: \
-            where the branch has a commit, 'git dupe push "[..],
+        &b"the upstream of the current private branch has another name than the branch: "[..],
+        condition,
         &remote,
         b" ",
         &to_the_upstream,
@@ -121,32 +159,25 @@ pub fn other_name(remote: &[u8], merge: &[u8]) -> Vec<u8> {
 /// The hint after a `push` that exited 128 on a detached `HEAD`. It names a branch the
 /// remote has, as Git's advice does, written in full, so that a tag of its name there does
 /// not make the destination ambiguous (S13).
-pub fn detached(remote: &[u8]) -> Vec<u8> {
+pub fn detached(remote: Option<&[u8]>) -> Vec<u8> {
     [
         &b"the private HEAD is detached, on no branch: 'git dupe push "[..],
-        &offered_remote(remote),
+        &offered_remote_or_placeholder(remote),
         b" HEAD:refs/heads/<branch>' pushes the history leading to it to the branch <branch> the \
             remote has; plain 'git push' acts on the project's repository",
     ]
     .concat()
 }
 
-/// The hint after a rejected `push`, naming the repository word `given`, the destination
-/// that rejected it, and `REJECTED` given none. Its condition holds where `fetch` of the
-/// word reaches that one destination: not for a remote with a push URL alone or one other
-/// than its fetch URL, nor for a remote group, whose `pull` refuses a refspec. The fetch is
-/// followed by a merge only where it updates a remote-tracking branch: given a URL or a
-/// path, it fetches the remote's `HEAD` alone. `pull` merges into the branch checked out,
-/// so that its line says on which branch to run it, or it would bring the commits into
-/// another branch and leave the one pushed behind; the local branch has a placeholder of
-/// its own, because a refspec can send it to a branch of another name. A pull of branches
-/// that have diverged stops, exit 128, until something says how to reconcile them (S13),
-/// where the `pull` hint names the settings, so that its line says that too.
-pub fn rejected(given: Option<&[u8]>) -> Vec<u8> {
-    let Some(given) = given else {
-        return REJECTED.to_vec();
+/// The hint after a rejected `push`, naming the destination `target`: bare `REJECTED` for
+/// a plain default push, the named remote for a plain push given a repository word, or
+/// placeholder `<remote>` when options were not read plainly (`Holds/G18` entry 5).
+pub fn rejected(target: &Rejected) -> Vec<u8> {
+    let remote = match target {
+        Rejected::Default => return REJECTED.to_vec(),
+        Rejected::Named(given) => offered_remote(given),
+        Rejected::Placeholder => b"<remote>".to_vec(),
     };
-    let remote = offered_remote(given);
     [
         &b"where a private push to "[..],
         &remote,
@@ -253,6 +284,14 @@ fn offered_refspec(name: &[u8]) -> Vec<u8> {
     }
 }
 
+/// `offered_remote` when a remote is named, or `<remote>` when none is to be named.
+fn offered_remote_or_placeholder(name: Option<&[u8]>) -> Vec<u8> {
+    match name {
+        Some(name) => offered_remote(name),
+        None => b"<remote>".to_vec(),
+    }
+}
+
 /// The remote's name or URL `name` as a shell reads it back as one word, or the
 /// placeholder `<remote>` where none is to be named: a value from the configuration may
 /// be empty, begin with `-`, which `push` reads as an option, or hold a control byte,
@@ -299,7 +338,10 @@ mod tests {
             (b"-x", b"'git dupe push -u <remote> HEAD'"),
             (b"a\nb", b"'git dupe push -u <remote> HEAD'"),
         ] {
-            for line in [no_upstream(remote), unborn(remote)] {
+            for line in [
+                no_upstream(Some(remote), false),
+                unborn(Some(remote), false),
+            ] {
                 assert!(
                     holds(&line, command),
                     "{}: {}",
@@ -319,23 +361,59 @@ mod tests {
                 );
             };
             named_in(
-                detached(remote),
+                detached(Some(remote)),
                 b"'git dupe push ",
                 b" HEAD:refs/heads/<branch>'",
             );
             named_in(
-                other_name(remote, b"refs/heads/main"),
+                other_name(Some(remote), b"refs/heads/main"),
                 b"'git dupe push ",
                 b" HEAD:refs/heads/main'",
             );
             named_in(
-                other_name(remote, b"refs/heads/main"),
+                other_name(Some(remote), b"refs/heads/main"),
                 b"'git dupe push ",
                 b" HEAD'",
             );
-            named_in(rejected(Some(remote)), b"'git dupe pull ", b" <branch>'");
-            named_in(rejected(Some(remote)), b"'git dupe fetch ", b"'");
+            named_in(
+                rejected(&Rejected::Named(remote.to_vec())),
+                b"'git dupe pull ",
+                b" <branch>'",
+            );
+            named_in(
+                rejected(&Rejected::Named(remote.to_vec())),
+                b"'git dupe fetch ",
+                b"'",
+            );
         }
+        // Uncertain options (`None` / `Rejected::Placeholder`) always use `<remote>`, and
+        // dry-run preview pushes preserve `--dry-run` with preview wording.
+        assert!(holds(
+            &no_upstream(None, false),
+            b"'git dupe push -u <remote> HEAD' pushes it and sets one"
+        ));
+        assert!(holds(
+            &no_upstream(Some(b"origin"), true),
+            b"'git dupe push --dry-run -u origin HEAD' previews pushing it and setting one"
+        ));
+        assert!(holds(
+            &unborn(Some(b"origin"), true),
+            b"'git dupe push --dry-run -u origin HEAD' previews pushing it and setting one"
+        ));
+        assert!(holds(
+            &other_name(None, b"refs/heads/main"),
+            b"'git dupe push <remote> HEAD:refs/heads/main'"
+        ));
+        assert!(holds(
+            &detached(None),
+            b"'git dupe push <remote> HEAD:refs/heads/<branch>'"
+        ));
+        let placeholder_rejected = rejected(&Rejected::Placeholder);
+        assert!(holds(
+            &placeholder_rejected,
+            b"'git dupe pull <remote> <branch>'"
+        ));
+        assert!(holds(&placeholder_rejected, b"'git dupe fetch <remote>'"));
     }
 
     fn holds(line: &[u8], part: &[u8]) -> bool {
@@ -369,7 +447,7 @@ mod tests {
                 b"'git dupe push origin HEAD:<upstream>'",
             ),
         ] {
-            let line = other_name(b"origin", merge);
+            let line = other_name(Some(b"origin"), merge);
             assert!(
                 holds(&line, command),
                 "{}: {}",
@@ -382,11 +460,11 @@ mod tests {
 
     #[test]
     fn each_hint_is_one_line_naming_the_git_dupe_commands_and_the_plain_ones() {
-        let upstream = no_upstream(b"origin");
-        let unborn = unborn(b"origin");
-        let other_name = other_name(b"origin", b"refs/heads/main");
-        let detached = detached(b"origin");
-        let rejected_by = rejected(Some(b"origin"));
+        let upstream = no_upstream(Some(b"origin"), false);
+        let unborn = unborn(Some(b"origin"), false);
+        let other_name = other_name(Some(b"origin"), b"refs/heads/main");
+        let detached = detached(Some(b"origin"));
+        let rejected_by = rejected(&Rejected::Named(b"origin".to_vec()));
         let ref_typo = looks_like_ref(b"origin", b"main", false);
         let ref_typo_dry = looks_like_ref(b"origin", b"main:publish", true);
         let hand_back_named = handed_back(
@@ -526,12 +604,12 @@ mod tests {
     fn a_line_says_where_its_commands_do_what_it_says() {
         for (line, condition, command) in [
             (
-                unborn(b"origin"),
+                unborn(Some(b"origin"), false),
                 &b"once something is staged"[..],
                 &b"'git dupe commit'"[..],
             ),
             (
-                other_name(b"origin", b"refs/heads/main"),
+                other_name(Some(b"origin"), b"refs/heads/main"),
                 b"where the branch has a commit",
                 b"'git dupe push origin HEAD:refs/heads/main'",
             ),
@@ -541,13 +619,13 @@ mod tests {
                 b"'git dupe pull'",
             ),
             (
-                rejected(Some(b"origin")),
+                rejected(&Rejected::Named(b"origin".to_vec())),
                 b"and 'git dupe fetch origin' fetches from that remote alone",
                 b"'git dupe pull origin <branch>'",
             ),
             // A fetch given a URL or a path updates no remote-tracking branch.
             (
-                rejected(Some(b"origin")),
+                rejected(&Rejected::Named(b"origin".to_vec())),
                 b"where that fetch updates origin/<branch>",
                 b"followed by a merge or rebase of origin/<branch>",
             ),
