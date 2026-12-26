@@ -104,9 +104,41 @@ fn refused_no_upstream_uses_placeholder_for_non_plain_and_preserves_plain_dry_ru
                 dry_run: false,
             }),
         ),
-        // Explicit deletion suppresses branch-publishing hints even beside a bundle.
+        // `-d`/`--delete` passed as a separate option's value is not a deletion push.
+        (
+            &["-o", "-d", "origin"],
+            Some(Refused::NoUpstream {
+                remote: None,
+                dry_run: false,
+            }),
+        ),
+        (
+            &["-vo", "-d", "origin"],
+            Some(Refused::NoUpstream {
+                remote: None,
+                dry_run: false,
+            }),
+        ),
+        (
+            &["--push-option", "-d", "origin"],
+            Some(Refused::NoUpstream {
+                remote: None,
+                dry_run: false,
+            }),
+        ),
+        (
+            &["--push-opt", "--delete", "origin"],
+            Some(Refused::NoUpstream {
+                remote: None,
+                dry_run: false,
+            }),
+        ),
+        // Explicit deletion suppresses branch-publishing hints even beside a bundle or
+        // after an already-consumed `-o` value.
         (&["--delete", "-vv"], None),
         (&["-d", "-vv"], None),
+        (&["-vo", "-o", "-d", "origin"], None),
+        (&["--push-opt", "-o", "--delete", "origin"], None),
     ] {
         let after = ws(typed);
         let given = transfer::repository(Transfer::Push, &after);

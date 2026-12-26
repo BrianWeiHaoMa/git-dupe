@@ -144,16 +144,31 @@ pub fn pushes_dry_run(words: &[&[u8]]) -> bool {
     dry_run
 }
 
-/// Whether `words` (those after `push`) contain `-d` or `--delete` before the first `--`
-/// (skipping `--repo`'s value).
+/// Whether `words` (those after `push`) contain `-d` or `--delete` before the first `--`,
+/// skipping any word immediately following an unknown dashed option (a dashed word not in
+/// `PUSH`, without `=`, and not beginning `--no-`, such as `--repo`, `-o`, `-vo`,
+/// `--push-option`, `--receive-pack`, `--exec`, or `--recurse-submodules`) without
+/// cascading onto the word after that value (`Holds/G18`, S13).
 pub fn pushes_delete(words: &[&[u8]]) -> bool {
-    let mut delete = false;
-    scan_push_options(words, |word, _| {
-        if matches!(word, b"-d" | b"--delete") {
-            delete = true;
-            return false;
+    let mut skip_next = false;
+    for &word in words {
+        if skip_next {
+            skip_next = false;
+            continue;
         }
-        true
-    });
-    delete
+        if word == b"--" {
+            break;
+        }
+        if matches!(word, b"-d" | b"--delete") {
+            return true;
+        }
+        if word.starts_with(b"-")
+            && !word.contains(&b'=')
+            && !word.starts_with(b"--no-")
+            && !PUSH.contains(&word)
+        {
+            skip_next = true;
+        }
+    }
+    false
 }

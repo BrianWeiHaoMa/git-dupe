@@ -84,8 +84,31 @@ fn non_plain_push_options_use_placeholder_remote_and_never_misdirect_to_origin()
             assert!(!holds(hints[0], b"--dry-run"), "{words:?}: {out:?}");
         }
 
-        // Explicit deletion suppresses branch-publishing hints even beside a bundle.
-        for words in [&["push", "--delete", "-vv"][..], &["push", "-d", "-vv"]] {
+        // `-d`/`--delete` given as the separate value of an option is not `--delete`:
+        // Git still refuses over no upstream, so entry 1 gives `<remote>`.
+        for words in [
+            &["push", "-o", "-d", "origin"][..],
+            &["push", "-vo", "-d", "origin"],
+            &["push", "--push-option", "-d", "origin"],
+            &["push", "--push-opt", "--delete", "origin"],
+            &["push", "--receive-pack", "-d", "origin"],
+            &["push", "--exec", "-d", "origin"],
+        ] {
+            let out = hinted(s, &root, words, &[b"'git dupe push -u <remote> HEAD'"]);
+            assert_eq!(out.end, End::Code(128), "{words:?}: {out:?}");
+            let hints = out.lines("hint");
+            assert_eq!(hints.len(), 1, "{words:?}: {out:?}");
+            assert!(!holds(hints[0], b"origin"), "{words:?}: {out:?}");
+        }
+
+        // Explicit deletion suppresses branch-publishing hints even beside a bundle or
+        // after an already-consumed `-o` value.
+        for words in [
+            &["push", "--delete", "-vv"][..],
+            &["push", "-d", "-vv"],
+            &["push", "-vo", "-o", "-d", "origin"],
+            &["push", "--push-opt", "-o", "--delete", "origin"],
+        ] {
             let out = unhinted(s, &root, words);
             assert_eq!(out.end, End::Code(128), "{words:?}: {out:?}");
         }

@@ -187,9 +187,32 @@ fn pushes_dry_run_is_last_wins_and_pushes_delete_skips_repo_value() {
     assert!(pushes_delete(&words(&["--delete", "origin/main"])));
     assert!(pushes_delete(&words(&["-d", "origin/main"])));
     assert!(pushes_delete(&words(&["--delete", "-vv"])));
+    assert!(pushes_delete(&words(&["-o", "--", "-d", "origin"])));
+    assert!(pushes_delete(&words(&["-vo", "-o", "-d", "origin"])));
+    assert!(pushes_delete(&words(&[
+        "--push-opt",
+        "-o",
+        "--delete",
+        "origin"
+    ])));
     assert!(!pushes_delete(&words(&["origin/main"])));
     assert!(!pushes_delete(&words(&["--", "-d"])));
     assert!(!pushes_delete(&words(&["--repo", "-d"])));
+    assert!(!pushes_delete(&words(&["-o", "-d", "origin"])));
+    assert!(!pushes_delete(&words(&["-vo", "-d", "origin"])));
+    assert!(!pushes_delete(&words(&["--push-option", "-d", "origin"])));
+    assert!(!pushes_delete(&words(&[
+        "--push-opt",
+        "--delete",
+        "origin"
+    ])));
+    assert!(!pushes_delete(&words(&["--receive-pack", "-d", "origin"])));
+    assert!(!pushes_delete(&words(&["--exec", "-d", "origin"])));
+    assert!(!pushes_delete(&words(&[
+        "--recurse-submodules",
+        "--delete",
+        "origin"
+    ])));
 }
 
 #[test]
