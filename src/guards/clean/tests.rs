@@ -1,5 +1,6 @@
 //! `clean`'s refusals and patterns, decided over paths and listings written here.
 
+mod sparse_and_indexed;
 mod wholly_spared;
 
 use super::*;

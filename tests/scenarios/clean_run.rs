@@ -64,6 +64,8 @@ fn an_alias_s_prefix_stands_before_the_clean_run_and_its_command_word() {
             "-c",
             "core.quotePath=false",
             "-c",
+            "advice.sparseIndexExpanded=false",
+            "-c",
             "help.autocorrect=0",
             "clean",
             "-n",
@@ -204,6 +206,106 @@ fn under_x_one_ignore_question_comes_before_clean_whatever_the_hidden_files() {
                 }
             }
         }
+    });
+}
+
+/// Under `-x` (without `-X` or `-e`), `clean` adds at most one bounded `ls-files` under
+/// outermost ancestors (zero when no hidden path has an ancestor below root), and under
+/// `-X` (without `-x`) with a `with_tracked` ancestor, adds the one `:(top,literal).gitignore`
+/// listing only when `<root>/.gitignore` is absent on disk (`Holds/G22`, R4).
+#[test]
+fn bounded_listings_under_x_and_missing_root_gitignore_do_not_scale_with_hidden_files() {
+    under_each_release(|s| {
+        for count in [5, (command_line_limit() / 150).min(200)] {
+            let dir = s.dir().join(format!("bounded-{count}"));
+            s.attached_repository(&dir);
+            write(&dir, ".gitdupe", b"");
+            write(&dir, "build/pub.txt", b"public\n");
+            s.git(["add", "--", "build/pub.txt"]).from(&dir).succeeds();
+            s.commit_public(&dir);
+            for index in 0..count {
+                write(&dir, &format!("build/d{index}/private"), b"private\n");
+            }
+            private_add(s, &dir, "build");
+            private_commit(s, &dir);
+            s.git(["dupe", "status"]).from(&dir).succeeds();
+
+            // `-nx` without `-X` or `-e`: locate, hidden paths, one outermost-ancestor
+            // listing, `clean`, settle's three runs.
+            let (output, runs) = run_traced(
+                s.git(["dupe", "clean", "-nx"]).from(&dir),
+                &s.dir().join("trace"),
+            );
+            assert_eq!(output.end, End::Code(0), "{output:?}");
+            assert_eq!(
+                runs.own().commands(),
+                [
+                    &b"rev-parse"[..],
+                    b"ls-files",
+                    b"ls-files",
+                    b"clean",
+                    b"ls-files",
+                    b"ls-files",
+                    b"check-ignore",
+                ],
+                "-nx with {count} hidden files: {runs:?}"
+            );
+
+            // `-ndX` with `build/pub.txt` tracked and NO `<root>/.gitignore` on disk: adds
+            // exactly one `:(top,literal).gitignore` listing regardless of `count`.
+            assert!(!dir.join(".gitignore").exists());
+            let (output, runs) = run_traced(
+                s.git(["dupe", "clean", "-ndX"]).from(&dir),
+                &s.dir().join("trace"),
+            );
+            assert_eq!(output.end, End::Code(0), "{output:?}");
+            assert_eq!(
+                runs.own().commands(),
+                [
+                    &b"rev-parse"[..],
+                    b"ls-files",
+                    b"ls-files",
+                    b"ls-files",
+                    b"check-ignore",
+                    b"check-ignore",
+                    b"clean",
+                    b"ls-files",
+                    b"ls-files",
+                    b"check-ignore",
+                ],
+                "-ndX without root .gitignore ({count}): {runs:?}"
+            );
+            assert!(
+                runs.own().words()[3].ends_with(&[b":(top,literal).gitignore".to_vec()]),
+                "{runs:?}"
+            );
+        }
+
+        // With no hidden path below a subdirectory (only `.gitdupe` and `top.md`), `-nx`
+        // runs zero public listings before `clean`.
+        let flat = s.dir().join("flat");
+        s.attached_repository(&flat);
+        write(&flat, ".gitdupe", b"");
+        write(&flat, "top.md", b"private\n");
+        private_add(s, &flat, "top.md");
+        private_commit(s, &flat);
+        let (output, runs) = run_traced(
+            s.git(["dupe", "clean", "-nx"]).from(&flat),
+            &s.dir().join("trace"),
+        );
+        assert_eq!(output.end, End::Code(0), "{output:?}");
+        assert_eq!(
+            runs.own().commands(),
+            [
+                &b"rev-parse"[..],
+                b"ls-files",
+                b"clean",
+                b"ls-files",
+                b"ls-files",
+                b"check-ignore",
+            ],
+            "flat -nx: {runs:?}"
+        );
     });
 }
 

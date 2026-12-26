@@ -16,7 +16,7 @@ use super::Failed;
 use crate::guards::{operand, pathspec};
 use crate::runner::locate::Workspace;
 use crate::runner::records;
-use crate::runner::{End, Failure, Run, Word};
+use crate::runner::{End, Failure, NO_SPARSE_ADVICE, Run, Word};
 
 /// Every file the private index holds, from one private `ls-files` from the root.
 pub fn private(workspace: &Workspace) -> Result<BTreeSet<Vec<u8>>, Failed> {
@@ -153,8 +153,15 @@ pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
     )
 }
 
-/// Has Git advise nothing where a question of git-dupe's expands a sparse index (S5).
-const NO_SPARSE_ADVICE: [&str; 2] = ["-c", "advice.sparseIndexExpanded=false"];
+/// The exact paths in `query` that the index the user's own command reads holds at or
+/// below them, each written `:(top,literal)<path>` without `icase` (`Holds/G16`). Used
+/// for `:(top,literal).gitignore` at the root under `clean -X`.
+pub fn users_index_literal(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
+    listed(
+        public_listing(&[], query, pathspec::top_literal).in_the_users_index(),
+        Some(query.len()),
+    )
+}
 
 /// One public `ls-files` of the paths at or below `query`, each written by `pathspec`,
 /// whose `top` magic names the same paths from any directory (S4).

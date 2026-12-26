@@ -62,6 +62,7 @@ mod clean;
 mod clean_case_spellings;
 mod clean_cases;
 mod clean_forms;
+mod clean_indexed_parent;
 mod clean_loose_directories;
 mod clean_past_the_command_line;
 mod clean_past_the_command_line_layouts;

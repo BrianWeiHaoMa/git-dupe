@@ -555,6 +555,8 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
                 "it takes the URL of the private repository, never the project's",
                 "git dupe git for a destination you mean, which runs in an attached worktree",
                 "This is a comparison of names, not a proof that a destination is private",
+                "git dupe clean -X (without -x) is also refused, deleting nothing, when a .gitignore tracked in the index clean reads is absent from the working tree",
+                "git dupe clean silences Git's advice on expanding a sparse index for the same reason",
                 "git dupe hide and git dupe add are refused, changing nothing, for any path strictly below a directory holding a .git entry",
                 "distinguishes a public submodule checkout (where git-dupe does not attach) from an untracked nested repository.",
                 "name literal paths or a directory first and state that git dupe git runs unguarded (and for add, can stage matching project files).",

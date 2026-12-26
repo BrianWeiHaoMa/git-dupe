@@ -70,14 +70,20 @@ fn the_users_words_reach_git_in_order_with_the_patterns_before_the_users_end_of_
                 s.git(["dupe", "clean"].iter().chain(words)).from(&dir),
                 &log,
             );
-            let expected: Vec<&str> = ["-c", "help.autocorrect=0", "clean"]
-                .iter()
-                .chain(before)
-                .chain(&patterns)
-                .chain(&more)
-                .chain(after)
-                .copied()
-                .collect();
+            let expected: Vec<&str> = [
+                "-c",
+                "advice.sparseIndexExpanded=false",
+                "-c",
+                "help.autocorrect=0",
+                "clean",
+            ]
+            .iter()
+            .chain(before)
+            .chain(&patterns)
+            .chain(&more)
+            .chain(after)
+            .copied()
+            .collect();
             assert_eq!(
                 clean_run(&runs),
                 run_words(&expected),
@@ -105,11 +111,17 @@ fn an_exclude_lacking_its_value_runs_the_users_words_alone_and_git_refuses_them(
                 s.git(["dupe", "clean"].iter().chain(words)).from(&dir),
                 &log,
             );
-            let typed: Vec<&str> = ["-c", "help.autocorrect=0", "clean"]
-                .iter()
-                .chain(words)
-                .copied()
-                .collect();
+            let typed: Vec<&str> = [
+                "-c",
+                "advice.sparseIndexExpanded=false",
+                "-c",
+                "help.autocorrect=0",
+                "clean",
+            ]
+            .iter()
+            .chain(words)
+            .copied()
+            .collect();
             assert_eq!(clean_run(&runs), run_words(&typed), "{words:?}: {output:?}");
             assert_eq!(output.end, expected.end, "{words:?}: {output:?}");
             assert_ne!(output.end, End::Code(0), "{words:?}: {output:?}");

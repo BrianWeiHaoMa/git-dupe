@@ -6,9 +6,14 @@
 //!   every stream inherited, with the user's words as typed and in order: in the private
 //!   repository every file of the project is untracked, and `clean` there deletes the
 //!   project (R1, G10). It is the one public run that writes (R2). Its command word is
-//!   the user's, so it carries `-c help.autocorrect=0` (`runner`).
+//!   the user's, so it carries `-c help.autocorrect=0` (`runner`), and
+//!   `-c advice.sparseIndexExpanded=false` so Git never suggests
+//!   `git sparse-checkout reapply` (G16, G19).
 //! - The user's operands are Git's pathspecs, read by Git, and by git-dupe only by their
-//!   bytes, for the refusal of a non-literal one (`guards::clean::non_literal`): the run
+//!   bytes, for the refusal of a non-literal one (`guards::clean::non_literal`), and
+//!   resolved lexically under `-x` without `-X`, `-e`, or a non-literal pathspec so an
+//!   exact index entry standing above a spared path is excluded whole unless a target
+//!   reaches strictly below it (`guards::clean::spare_indexed_ancestors`): the run
 //!   is not marked as having git-dupe's own paths, so a pathspec setting before `dupe`
 //!   governs them (G19). git-dupe adds no pathspec of its own; it adds `-e` patterns,
 //!   before the user's `--` when there is one and after every other word otherwise, so
@@ -22,16 +27,21 @@
 //!   (G16, S5); the refusal from the words alone; then `lstat` of the region paths'
 //!   ancestors and, under `-X` without `-d` or a pathspec, of the region paths, and the
 //!   one public listing under the ancestors holding a `.git` entry, those region paths at
-//!   which a directory or a symbolic link stands, and, given a non-literal pathspec, the
-//!   outermost ancestor of each region path, when there is one of any; the refusal of a non-literal pathspec while a
-//!   region path lies below a directory under which that listing names nothing, decided
-//!   before the run because Git's `clean` can delete such a directory whole, the hidden
-//!   path with it (G16, S4); the words alone when the last one is an `-e` lacking its
-//!   value, which Git refuses before deleting anything; under `-X` the bounded ancestor
-//!   ignore questions — indexed `check-ignore` for ancestors with no tracked entry in the
-//!   user's index (so sparse-excluded `.gitignore` files apply) and `--no-index` for
-//!   ancestors at or above one (which indexed `check-ignore` skips) — any failure of
-//!   which ends the command before `clean` runs; then the run.
+//!   which a directory or a symbolic link stands, and, given a non-literal pathspec, `-x`
+//!   without `-X` and `-e`, or `-X` with `-d` or a pathspec, the outermost ancestor of
+//!   each region path, when there is one of any; the refusal of a non-literal pathspec
+//!   while a region path lies below a directory under which that listing names nothing,
+//!   decided before the run because Git's `clean` can delete such a directory whole, the
+//!   hidden path with it (G16, S4); the words alone when the last one is an `-e` lacking
+//!   its value, which Git refuses before deleting anything; under `-X` without `-x`, the
+//!   refusal before deletion when a `.gitignore` tracked in the index `clean` reads is
+//!   absent on disk at the root or in a directory above an ancestor asked with
+//!   `--no-index` (naming that ancestor and the missing `.gitignore`, never suggesting
+//!   `git sparse-checkout reapply`), then the bounded ancestor ignore questions — indexed
+//!   `check-ignore` for ancestors with no tracked entry in the user's index (so
+//!   sparse-excluded `.gitignore` files apply) and `--no-index` for ancestors at, above,
+//!   or below one (which indexed `check-ignore` skips or refuses) — any failure of which
+//!   ends the command before `clean` runs; then the run.
 //!   No Git run is made per path, and the only per-path work here is `lstat` (R4, G22);
 //!   the run is `sparing`'s, which reads directories where its patterns do not fit.
 //! - The listing reads the index the `clean` run reads, from the same directory: a hook's
@@ -58,9 +68,11 @@ use crate::bytes;
 use crate::guards::clean::{self as patterns, Arrangement};
 use crate::guards::{hide, operand};
 use crate::keeper::{self, Failed, Hidden};
-use crate::runner::locate::{Workspace, directory_at, nested_repository_at};
+use crate::runner::locate::{Workspace, directory_at, nested_repository_at, present};
 
 const DIRECTORIES: Entry = Entry::short(b'd', Value::None);
+
+const INCLUDE_IGNORED: Entry = Entry::short(b'x', Value::None);
 
 const ONLY_IGNORED: Entry = Entry::short(b'X', Value::None);
 
@@ -73,7 +85,7 @@ pub const TABLE: [Entry; 8] = [
     Entry::both(b'f', "force", Value::None),
     Entry::both(b'i', "interactive", Value::None),
     DIRECTORIES,
-    Entry::short(b'x', Value::None),
+    INCLUDE_IGNORED,
     ONLY_IGNORED,
     EXCLUDE,
 ];
@@ -98,8 +110,10 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     if let Some((path, link)) = patterns::refused_beyond_a_link(hidden_paths, link_above) {
         return outcome::refuse(&beyond_a_link(path, link));
     }
+    let include_ignored = read.spells(&INCLUDE_IGNORED);
     let only_ignored = read.spells(&ONLY_IGNORED);
-    if patterns::refused(only_ignored, read.spells(&EXCLUDE)) {
+    let users_patterns = read.spells(&EXCLUDE);
+    if patterns::refused(only_ignored, users_patterns) {
         return outcome::refuse(REFUSED);
     }
     let region = &hidden.paths.region;
@@ -115,7 +129,10 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     } else {
         BTreeSet::new()
     };
-    let query_outermost = non_literal.is_some() || (only_ignored && !keep_directories_whole);
+    let collapse_indexed =
+        include_ignored && !only_ignored && !users_patterns && non_literal.is_none();
+    let query_outermost =
+        non_literal.is_some() || collapse_indexed || (only_ignored && !keep_directories_whole);
     let mut query = holding_git.clone();
     query.extend(entered.iter().cloned());
     if query_outermost {
@@ -139,10 +156,23 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     }
     let nested = patterns::nested(&holding_git, &tracked);
     let spared = patterns::spared(region, &nested);
+    let spared = if collapse_indexed {
+        let targets = patterns::resolved_targets(&read.operands, workspace.prefix(), root);
+        patterns::spare_indexed_ancestors(&spared, &tracked, &targets)
+    } else {
+        spared
+    };
     let ignored_ancestors = if only_ignored {
-        match ignored_ancestors(workspace, &spared, &query, &tracked, query_outermost) {
+        match ignored_ancestors(
+            workspace,
+            &spared,
+            &query,
+            &tracked,
+            query_outermost,
+            !include_ignored,
+        ) {
             Ok(ignored) => ignored,
-            Err(failed) => return outcome::failed(failed),
+            Err(ended) => return ended,
         }
     } else {
         BTreeSet::new()
@@ -183,8 +213,11 @@ fn tracked(
 
 /// The askable ancestors of `spared` that public Git ignores under `-X` (`Holds/G16`).
 /// Ancestors with no entry at or below them in the user's index are asked without
-/// `--no-index` so sparse-excluded `.gitignore` files apply; ancestors at or above an
-/// index entry are asked with `--no-index` because indexed `check-ignore` skips them.
+/// `--no-index` so sparse-excluded `.gitignore` files apply; ancestors at, above, or
+/// below an index entry are asked with `--no-index` because indexed `check-ignore` skips
+/// or refuses them. When `check_missing_gitignore` holds (`-X` without `-x`) and any
+/// ancestor is asked with `--no-index`, refuses before deletion if a tracked `.gitignore`
+/// at the root or in a proper ancestor directory above such an ancestor is absent on disk.
 /// When `keep_directories_whole` kept outermost ancestors out of `clean`'s `icase`
 /// listing (so sibling tracked files do not falsely trigger `case_reached`), one bounded
 /// listing under `outermost_ancestors(spared)` classifies them.
@@ -194,8 +227,10 @@ fn ignored_ancestors(
     queried: &BTreeSet<Vec<u8>>,
     tracked: &BTreeSet<Vec<u8>>,
     already_queried_outermost: bool,
-) -> Result<BTreeSet<Vec<u8>>, Failed> {
-    let asked = askable(workspace.root(), &patterns::ancestors(spared));
+    check_missing_gitignore: bool,
+) -> Result<BTreeSet<Vec<u8>>, Outcome> {
+    let root = workspace.root();
+    let asked = askable(root, &patterns::ancestors(spared));
     if asked.is_empty() {
         return Ok(BTreeSet::new());
     }
@@ -208,14 +243,52 @@ fn ignored_ancestors(
             tracked
         } else {
             let query: Vec<Vec<u8>> = outermost.into_iter().collect();
-            extra = keeper::tracked_in_the_users_index(&query)?;
+            extra = keeper::tracked_in_the_users_index(&query).map_err(outcome::failed)?;
             &extra
         }
     };
     let (without_tracked, with_tracked) = patterns::split_ancestors(&asked, ancestor_tracked);
-    let mut ignored = keeper::publicly_ignored_in_the_users_index(workspace, &without_tracked)?;
-    ignored.extend(keeper::publicly_ignored(workspace, &with_tracked)?);
+    if check_missing_gitignore && !with_tracked.is_empty() {
+        let root_gitignore_missing = if present(root, b".gitignore") {
+            false
+        } else {
+            let root_tracked =
+                keeper::tracked_in_the_users_index_literal(&[b".gitignore".to_vec()])
+                    .map_err(outcome::failed)?;
+            root_tracked.contains(b".gitignore".as_slice())
+        };
+        let mut on_disk = HashMap::new();
+        if let Some((ancestor, ignore)) = patterns::missing_gitignore(
+            &with_tracked,
+            ancestor_tracked,
+            root_gitignore_missing,
+            |path| {
+                *on_disk
+                    .entry(path.to_vec())
+                    .or_insert_with(|| present(root, path))
+            },
+        ) {
+            return Err(outcome::refuse(&missing_gitignore(ancestor, &ignore)));
+        }
+    }
+    let mut ignored = keeper::publicly_ignored_in_the_users_index(workspace, &without_tracked)
+        .map_err(outcome::failed)?;
+    ignored.extend(keeper::publicly_ignored(workspace, &with_tracked).map_err(outcome::failed)?);
     Ok(ignored)
+}
+
+/// The refusal of `-X` (without `-x`) when a tracked `.gitignore` is absent from disk at
+/// the root or in a proper ancestor directory above a `with_tracked` askable ancestor
+/// (G16, `Holds/G16`). Never suggests `git sparse-checkout reapply`.
+fn missing_gitignore(ancestor: &[u8], ignore: &[u8]) -> Vec<u8> {
+    [
+        b"git dupe clean -X cannot ask the public index whether ",
+        ancestor,
+        b" is ignored while the tracked ignore file ",
+        ignore,
+        b" is missing from the working tree, and deleted nothing",
+    ]
+    .concat()
 }
 
 /// The refusal while `.gitdupe` cannot be read, naming it and `cause` (F5, G16).

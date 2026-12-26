@@ -55,6 +55,9 @@ use crate::bytes;
 
 pub use environment::Against;
 
+/// Silences `advice.sparseIndexExpanded` on `clean` and index queries (G16, G19, S5).
+pub const NO_SPARSE_ADVICE: [&str; 2] = ["-c", "advice.sparseIndexExpanded=false"];
+
 /// How a Git child ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
@@ -335,12 +338,7 @@ impl<'r> Run<'r> {
         } else {
             self.words.first().map(|word| &word.bytes[..])
         };
-        let carried = CARRIED.get().map_or(&[][..], Vec::as_slice);
-        let words = arguments(
-            [carried, &self.prefix].concat(),
-            self.users_command,
-            self.words.clone(),
-        );
+        let words = self.assembled_words();
         let words = words
             .iter()
             .map(Word::name)
@@ -381,6 +379,16 @@ impl<'r> Run<'r> {
             command.current_dir(directory);
         }
         Ok(command)
+    }
+
+    /// Words passed to `git`: carried prefix, run prefix, optional `help.autocorrect=0`, words.
+    pub(crate) fn assembled_words(&self) -> Vec<Word> {
+        let carried = CARRIED.get().map_or(&[][..], Vec::as_slice);
+        arguments(
+            [carried, &self.prefix].concat(),
+            self.users_command,
+            self.words.clone(),
+        )
     }
 
     /// Whether it would start, no size being computed: whether `git version` starts with

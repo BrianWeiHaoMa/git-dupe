@@ -3,13 +3,13 @@ usage: git dupe clean [<options>] [--] [<pathspec>...]
 Runs Git's own clean of the project, in the project's repository, from the
 current directory, with your words, and never deletes a hidden path, what lies
 below one, or an untracked nested repository that holds one; the rest as Git's
-clean does it. Under -X, a directory that holds a hidden path and that Git would
-take as ignored whole is opened, its hidden paths excluded, nested repositories
-and ignored directories holding none taken whole: with -d, at the top without a
-pathspec, its other ignored files are deleted; otherwise those your directory
-and pathspecs reach are, and, without -d or a pathspec, a directory holding only
-these, hidden directories, and ignored files is kept whole, unless a tracked
-path reaches a hidden one by its case. Refused: -X with -e; any form while
+clean does it, with sparse-index advice off. Under -X, an ignored directory
+holding a hidden path is opened, its hidden paths excluded, nested repos and
+other ignored dirs taken whole: with -d at top without pathspecs other ignored
+files go; else those reached do, and without -d or pathspecs a dir holding only
+these, hidden dirs, and ignored files stays whole unless a tracked path reaches
+one by case. Refused: -X with -e; -X (not -x) with a tracked .gitignore missing
+on disk above an ancestor at, above, or below a tracked path; any form while
 .gitdupe is unreadable or a hidden path is beyond a symbolic link; a pathspec
 holding *, ?, [, \ off Windows, or beginning with : and not :/ alone, while one
 lies in an unhidden directory the project tracks nothing in.

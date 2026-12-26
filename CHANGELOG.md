@@ -8,6 +8,22 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+### Fixed
+
+- `git dupe clean -X` (without `-x`) now refuses, exit 128, deleting nothing, when a
+  `.gitignore` tracked in the index `clean` reads is absent from disk at the root or in a
+  directory above a protected ancestor at, above, or below which that index tracks a path,
+  naming that ancestor and the missing `.gitignore`: previously, a sparse-excluded
+  `.gitignore` over a directory holding both a publicly tracked file and a hidden path could
+  delete the hidden file or an unignored sibling.
+- `git dupe clean -x` (without `-X`, `-e`, or a non-literal pathspec) now spares a directory
+  standing on disk at a publicly tracked file's path whole whenever no pathspec or starting
+  directory reaches strictly below it, matching plain `git clean -x` instead of deleting
+  untracked siblings inside that directory.
+- `git dupe clean` now silences Git's `advice.sparseIndexExpanded` advice on the public
+  `clean` run as well, so it no longer prints `git sparse-checkout reapply` (which deletes
+  hidden files outside a sparse checkout) under `--sparse-index`.
+
 ## [0.7.0] - 2026-12-25
 
 ### Fixed

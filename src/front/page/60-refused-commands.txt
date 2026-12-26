@@ -51,6 +51,21 @@ everything below it. The refusal names the pathspec, the directory, and the
 hidden path: give literal pathspecs instead, and -e <pattern> for what to
 keep.
 
+git dupe clean -X (without -x) is also refused, deleting nothing, when a
+.gitignore tracked in the index clean reads is absent from the working tree at
+the root or in a directory above an ancestor of a hidden path (outside any
+untracked nested repository holding it) at, above, or below which that index
+tracks a path: Git's clean -X reads a sparse checkout's .gitignore from the
+index, while its ignore question cannot consult the index once the index holds
+a path there. The refusal names that ancestor and the missing .gitignore, and
+never suggests git sparse-checkout reapply, which deletes hidden files outside
+the sparse checkout; git dupe clean silences Git's advice on expanding a sparse
+index for the same reason. Under -x without -X, -e, or a non-literal pathspec,
+a directory standing on disk at a path the index tracks above a hidden path is
+excluded whole unless a pathspec or the starting directory reaches strictly
+below it, matching plain git clean -x; with -e or a non-literal pathspec it is
+entered while sparing the hidden paths.
+
 git dupe hide and git dupe add are refused, changing nothing, for any path
 strictly below a directory holding a .git entry (a nested repository): the
 refusal names the outermost such directory and distinguishes a public submodule

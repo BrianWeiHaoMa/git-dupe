@@ -61,6 +61,7 @@ pub use listing::{
     PublicStaged, public as publicly_tracked, public_for_a_hint as publicly_tracked_for_a_hint,
     public_staged as publicly_tracked_staged, staged_deletions,
     users_index as tracked_in_the_users_index,
+    users_index_literal as tracked_in_the_users_index_literal,
 };
 pub use nested::{NestedRepositories, hide_takes};
 pub use region::{NotDeleted, StartingRegion, beyond_a_link as region_beyond_a_link, start};

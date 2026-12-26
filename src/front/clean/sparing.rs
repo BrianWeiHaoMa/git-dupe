@@ -23,7 +23,7 @@ use crate::guards::clean::{self as patterns, Arrangement};
 use crate::guards::{hide, operand};
 use crate::keeper::{self, Hidden};
 use crate::runner::locate::{Workspace, may_hold, names_in};
-use crate::runner::{Failure, Finished, Run, Word};
+use crate::runner::{Failure, Finished, NO_SPARSE_ADVICE, Run, Word};
 
 /// `git clean` with the user's `words`, as `read`, and the patterns that spare `spared`
 /// under `arrangement`. `hidden` is what `spared` was decided from.
@@ -80,7 +80,9 @@ pub fn run_as_typed(words: &[Vec<u8>]) -> Outcome {
 
 fn cleaning(words: Vec<Word>) -> Run<'static> {
     let words = [Word::from("clean")].into_iter().chain(words);
-    Run::public(words).users_command()
+    Run::public(words)
+        .prefixed(NO_SPARSE_ADVICE)
+        .users_command()
 }
 
 fn outcome_of(ended: Result<Finished, Failure>) -> Outcome {
@@ -107,6 +109,25 @@ fn with_patterns(words: &[Vec<u8>], at: usize, added: Vec<(Vec<u8>, Vec<u8>)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_clean_carries_sparse_index_advice_and_autocorrect_off_before_clean() {
+        let words = [Word::from("-ndx"), Word::from("--"), Word::from("cache")];
+        assert_eq!(
+            cleaning(words.into()).assembled_words(),
+            [
+                "-c",
+                "advice.sparseIndexExpanded=false",
+                "-c",
+                "help.autocorrect=0",
+                "clean",
+                "-ndx",
+                "--",
+                "cache",
+            ]
+            .map(Word::from)
+        );
+    }
 
     #[test]
     fn a_spared_path_that_is_no_name_refuses_the_run_naming_the_path_and_not_its_pattern() {

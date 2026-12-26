@@ -58,11 +58,10 @@ fn no_question_of_the_project_s_sparse_index_prints_git_s_advice_on_expanding_it
         assert_eq!(below.end, End::Code(128), "{below:?}");
         below.only_line("fatal");
 
-        // The run of the user's own words advises as the project's Git does, and no more.
-        for options in ["-n", "-ndX"] {
-            let gits = s.git(["clean", options]).from(&root).succeeds();
-            let ours = dupe(&["clean", options]);
-            assert_eq!(ours.stderr, gits.stderr, "{options}: {ours:?}");
+        // `clean` also silences Git's sparse-index advice (G16, G19), because the
+        // `git sparse-checkout reapply` it names deletes hidden files outside the cone.
+        for options in ["-n", "-ndx", "-ndX"] {
+            silent(&["clean", options]);
         }
 
         // Past one command line the question is asked of the whole index.

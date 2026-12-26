@@ -376,6 +376,14 @@ fn an_ancestor_is_a_whole_leading_component_path_and_the_root_is_none() {
     assert!(!at_or_below(b"a", b""));
     assert!(!at_or_below(b"", b"a"));
     assert!(at_or_below(b"", b""));
+
+    assert!(strictly_below(b"cache/junk", b"cache"));
+    assert!(strictly_below(b"cache/deep/x", b"cache"));
+    assert!(!strictly_below(b"cache", b"cache"));
+    assert!(!strictly_below(b"cache2/junk", b"cache"));
+    assert!(!strictly_below(b"other", b"cache"));
+    assert!(!strictly_below(b"cache/junk", b""));
+    assert!(!strictly_below(b"", b""));
 }
 
 #[test]

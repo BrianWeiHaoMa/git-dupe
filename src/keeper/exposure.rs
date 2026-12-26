@@ -31,7 +31,7 @@ use crate::bytes;
 use crate::guards::operand;
 use crate::guards::quoted::{quoted, shell_word};
 use crate::runner::locate::Workspace;
-use crate::runner::{End, Failure, Run, records};
+use crate::runner::{End, Failure, NO_SPARSE_ADVICE, Run, records};
 
 /// What public Git says of one path that is not ignored.
 #[derive(Debug, PartialEq, Eq)]
@@ -266,7 +266,7 @@ fn ask_with(
     }
     let run = if users_index {
         Run::public(["check-ignore", "-v", "-n", "-z", "--stdin"])
-            .prefixed(["-c", "advice.sparseIndexExpanded=false"])
+            .prefixed(NO_SPARSE_ADVICE)
             .in_the_users_index()
     } else {
         Run::public(["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"])

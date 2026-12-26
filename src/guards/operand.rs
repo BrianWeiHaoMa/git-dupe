@@ -254,6 +254,14 @@ pub fn at_or_below(path: &[u8], ancestor: &[u8]) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
 }
 
+/// Whether `path` lies strictly below `ancestor`, by whole components.
+pub fn strictly_below(path: &[u8], ancestor: &[u8]) -> bool {
+    !ancestor.is_empty()
+        && path
+            .strip_prefix(ancestor)
+            .is_some_and(|rest| rest.starts_with(b"/"))
+}
+
 /// Whether `path` is one of `paths` or lies below one.
 pub fn at_or_below_any(path: &[u8], paths: &BTreeSet<Vec<u8>>) -> bool {
     paths.contains(path) || ancestors(path).any(|above| paths.contains(above))

@@ -4,10 +4,12 @@
 //! ancestor directories `lstat` found holding a `.git` entry and, under `-X` without `-d`
 //! or a pathspec, the region paths at which it found a directory or a symbolic link, the
 //! tracked paths at or below either, in every spelling of their ASCII case, and, given a
-//! non-literal pathspec, below the outermost ancestor of each region path, in the index
-//! `clean` reads, and, under `-X`, the ancestors public Git ignores. This part runs nothing and reads no file; the rule of a path is the keeper's
-//! one rule form, handed in by the caller, so that nothing here escapes a path a second
-//! way.
+//! non-literal pathspec, `-x` without `-X` and `-e`, or `-X`, below the outermost
+//! ancestor of each region or spared path, in the index `clean` reads, and, under `-X`,
+//! the ancestors public Git ignores and whether a tracked `.gitignore` above one asked
+//! with `--no-index` stands on disk. This part runs nothing and reads no file; the rule
+//! of a path is the keeper's one rule form, handed in by the caller, so that nothing here
+//! escapes a path a second way.
 //!
 //! What the code below cannot show:
 //!
@@ -18,7 +20,7 @@
 //!   untracked directories without `-d` (S4). Everything is said through `-e`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path;
+use std::path::{self, Path};
 
 use super::operand;
 
@@ -305,6 +307,84 @@ pub fn split_ancestors<'a>(
         }
     }
     (without_tracked, with_tracked)
+}
+
+/// Under `-x` without `-X`, `-e`, or a non-literal pathspec, the cleaned root-relative
+/// paths targeted by the command: each non-empty operand resolved as `status` or `add`
+/// resolves one (when it resolves inside the root), or the cleaned user prefix when no
+/// operand was given (`Holds/G16`).
+pub fn resolved_targets(operands: &[&[u8]], prefix: &[u8], root: &Path) -> Vec<Vec<u8>> {
+    if operands.is_empty() {
+        match operand::clean(prefix) {
+            operand::Cleaned::Inside(path) => vec![path],
+            operand::Cleaned::Root | operand::Cleaned::Outside(_) => Vec::new(),
+        }
+    } else {
+        operands
+            .iter()
+            .filter(|word| !word.is_empty())
+            .filter_map(|word| match operand::resolve_rooted(word, prefix, root) {
+                operand::Cleaned::Inside(path) => Some(path),
+                operand::Cleaned::Root | operand::Cleaned::Outside(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// Under `-x` without `-X`, `-e`, or a non-literal pathspec, replaces each path in
+/// `spared` that has a proper ancestor `A` in `publicly_tracked` (by exact bytes) with
+/// the outermost such `A` whenever none of `targets` lies strictly below `A`, keeping
+/// order and deduplicating (`Holds/G16`, S4). A directory standing on disk at an exact
+/// index entry is then excluded whole as plain `git clean -x` skips it, while an explicit
+/// child pathspec or deeper starting directory keeps the spared path's own pattern.
+pub fn spare_indexed_ancestors(
+    spared: &[Vec<u8>],
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+    targets: &[Vec<u8>],
+) -> Vec<Vec<u8>> {
+    let mut collapsed: Vec<Vec<u8>> = Vec::new();
+    for path in spared {
+        let replacement = operand::ancestors(path)
+            .find(|ancestor| {
+                publicly_tracked.contains(*ancestor)
+                    && !operand::any_below(publicly_tracked, ancestor)
+            })
+            .filter(|ancestor| {
+                !targets
+                    .iter()
+                    .any(|target| operand::strictly_below(target, ancestor))
+            });
+        let chosen = replacement.unwrap_or(path.as_slice());
+        if !collapsed.iter().any(|kept| kept == chosen) {
+            collapsed.push(chosen.to_vec());
+        }
+    }
+    collapsed
+}
+
+/// Under `-X` without `-x`, finds the first `with_tracked` ancestor and the outermost
+/// tracked `.gitignore` absent on disk above it (at the root, when
+/// `root_gitignore_missing` is true, or at `<dir>/.gitignore` for a proper ancestor
+/// directory below the root where `publicly_tracked` holds `<dir>/.gitignore` by exact
+/// bytes and `present` finds nothing on disk) (`Holds/G16`, S4).
+pub fn missing_gitignore<'a>(
+    with_tracked: &[&'a [u8]],
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+    root_gitignore_missing: bool,
+    mut present: impl FnMut(&[u8]) -> bool,
+) -> Option<(&'a [u8], Vec<u8>)> {
+    for &ancestor in with_tracked {
+        if root_gitignore_missing {
+            return Some((ancestor, b".gitignore".to_vec()));
+        }
+        for directory in operand::ancestors(ancestor) {
+            let ignore = [directory, b"/.gitignore"].concat();
+            if publicly_tracked.contains(&ignore) && !present(&ignore) {
+                return Some((ancestor, ignore));
+            }
+        }
+    }
+    None
 }
 
 /// The `-e` patterns for `spared`, in order, each with the root-relative path its rule is
