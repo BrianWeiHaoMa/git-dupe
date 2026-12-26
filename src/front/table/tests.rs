@@ -170,6 +170,30 @@ fn an_operand_that_is_no_literal_path_is_found_first_in_order() {
     let expected = Fault::Magic(os(b":(glob)x")).text(b"status");
     assert_eq!(fault(&[b"--", b":(glob)x", b"a*"]), Some(expected));
     assert!(fault(&[b":/a?"]).is_some());
+    // Empty operands are rejected before resolution, before or after `--`, and in mixed lists.
+    let expected = Fault::Empty.text(b"status");
+    assert_eq!(fault(&[b""]), Some(expected.clone()));
+    assert_eq!(fault(&[b"--", b""]), Some(expected.clone()));
+    assert_eq!(fault(&[b"notes", b"", b"a*"]), Some(expected));
+    // An empty option value is not an operand.
+    let with_chmod_empty = read_next(&[b"--chmod", b"", b"notes"]);
+    assert_eq!(with_chmod_empty.not_literal(), None);
+    let with_chmod_eq_empty = read_next(&[b"--chmod=", b"notes"]);
+    assert_eq!(with_chmod_eq_empty.not_literal(), None);
+    let with_chmod_empty_and_empty_operand = read_next(&[b"--chmod", b"", b""]);
+    assert_eq!(
+        with_chmod_empty_and_empty_operand.not_literal(),
+        Some(Fault::Empty)
+    );
+    let with_exclude_empty = read_next(&[b"-e", b"", b"notes"]);
+    assert_eq!(with_exclude_empty.not_literal(), None);
+    // `-h` and unknown options before `--` still decide ahead of an empty operand.
+    assert_eq!(read(&TABLE, &words(&[b"", b"-h"])), Reading::Help);
+    assert_eq!(read(&TABLE, &words(&[b"", b"--help"])), Reading::Help);
+    assert_eq!(
+        read(&TABLE, &words(&[b"", b"--porc"])),
+        Reading::NotHeld(os(b"--porc"))
+    );
 }
 
 /// A table with the third value form, long and short, beside `add`'s all-flag
@@ -348,6 +372,22 @@ fn a_fault_names_the_word_on_one_line_and_the_unguarded_route() {
         let unguarded = text.windows(19).any(|part| part == b"git dupe git status");
         assert_eq!(unguarded, !matches!(fault, Fault::Outside(_)), "{fault:?}");
     }
+    let empty_status = Fault::Empty.text(b"status");
+    assert!(
+        empty_status.starts_with(b"'' "),
+        "{}",
+        empty_status.escape_ascii()
+    );
+    assert!(!empty_status.contains(&b'\n'));
+    assert!(!empty_status.windows(12).any(|part| part == b"git dupe git"));
+    let empty_add = Fault::Empty.text(b"add");
+    assert!(
+        empty_add.starts_with(b"'' "),
+        "{}",
+        empty_add.escape_ascii()
+    );
+    assert!(!empty_add.contains(&b'\n'));
+    assert!(!empty_add.windows(12).any(|part| part == b"git dupe git"));
     // A word holding a newline is still named, on one line, in Git's quoting.
     let text = Fault::NotHeld(os(b"--a\nb\t\"\\\x1b\xe9")).text(b"add");
     assert!(

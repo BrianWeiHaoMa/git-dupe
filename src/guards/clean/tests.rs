@@ -189,7 +189,15 @@ fn a_pathspec_is_non_literal_by_its_bytes_whatever_its_magic_says() {
     ] {
         assert!(non_literal(word), "{}", word.escape_ascii());
     }
-    for word in [&b"cache"[..], b"cache/", b"../cache", b".", b":/", b"a b"] {
+    for word in [
+        &b"cache"[..],
+        b"cache/",
+        b"../cache",
+        b".",
+        b":/",
+        b"a b",
+        b"",
+    ] {
         assert!(!non_literal(word), "{}", word.escape_ascii());
     }
 }

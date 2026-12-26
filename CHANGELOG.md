@@ -37,6 +37,17 @@ Every change a user of git-dupe would notice, newest first, in the form of
   `git dupe checkout -m` or `git dupe switch -m` (including prefixes of `--merge`) that
   detaches `HEAD` with carried conflicts (preferring conflict recovery and `git dupe
   switch -c <new-branch-name>` once resolved over an immediate `git dupe switch -`).
+- `git dupe add` (and `stage`) now confirms `--no-index`-ignored skipped-path exclusions
+  and untracked form paths against one batched index-aware private `check-ignore` (with
+  `advice.sparseIndexExpanded=false`) before dropping them, and drops skipped-path
+  exclusions strictly below `160000` private submodule entries before the `-f` split, so a
+  private sparse checkout omitting a negating `.gitignore` never stages a skipped publicly
+  tracked file into the private index.
+- Explicit empty path operands (`""`) to `git dupe add` (or `stage`), `status`, `hide`,
+  and `unhide` are now rejected as usage errors, exit 129, before any change or settle,
+  instead of expanding to the current directory or workspace root; `-h`/`--help` before
+  `--`, option values, `clean`'s operands, operand-free forms, and explicit `.`/`./` keep
+  their existing behavior.
 
 ## [0.7.0] - 2026-12-25
 

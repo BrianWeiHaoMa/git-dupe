@@ -32,6 +32,27 @@ pub fn private(workspace: &Workspace) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(run, None)
 }
 
+/// The `160000` submodule entries the private index holds, from one private
+/// `ls-files --stage -z --full-name` from the root (`Holds/G13, G14`).
+pub fn private_submodules(workspace: &Workspace) -> Result<BTreeSet<Vec<u8>>, Failed> {
+    let directory = workspace.private_directory();
+    let run = Run::private(
+        &directory,
+        workspace.root(),
+        ["ls-files", "--stage", "-z", "--full-name"],
+    )
+    .from(workspace.root())
+    .own_paths()
+    .capture_output();
+    let stdout = run_listing(run, None)?;
+    let entries = records::staged_entries(&stdout).ok_or(Failed::Unreadable)?;
+    Ok(entries
+        .into_iter()
+        .filter(|entry| entry.mode == b"160000")
+        .map(|entry| entry.path.to_vec())
+        .collect())
+}
+
 /// The paths whose deletion the private index has staged, from one private
 /// `diff --cached` from the root (S8): against the empty tree while `HEAD` is unborn, and
 /// with no rename pairing a deletion with an addition.
@@ -373,5 +394,34 @@ mod tests {
         let scratch = every_kind("hint");
         let hint = public_for_a_hint(&scratch.workspace(), &query);
         assert!(matches!(hint, Err(Failed::TooLong(2))));
+    }
+
+    #[test]
+    fn private_submodules_names_only_gitlink_entries_of_the_private_index() {
+        let scratch = every_kind("private-submodules");
+        // Stand the same repository at `.git/dupe` so `private_submodules` reads it.
+        let dupe = scratch.0.join(".git/dupe");
+        let run = Run::private(&dupe, &scratch.0, ["init", "-q", "--object-format=sha1"])
+            .from(&scratch.0);
+        assert_eq!(run.start().unwrap().end, End::Code(0));
+        let mut index = Vec::new();
+        for (mode, path) in [
+            ("100644", &b"notes/a.md"[..]),
+            ("120000", b"notes/link"),
+            ("160000", b"sub"),
+            ("160000", b"nested/sub"),
+        ] {
+            index.extend(format!("{mode} {} 0\t", "1".repeat(40)).into_bytes());
+            index.extend_from_slice(path);
+            index.push(0);
+        }
+        let load = Run::private(&dupe, &scratch.0, ["update-index", "-z", "--index-info"])
+            .from(&scratch.0)
+            .feed(index);
+        assert_eq!(load.start().unwrap().end, End::Code(0));
+        assert_eq!(
+            private_submodules(&scratch.workspace()).ok(),
+            Some(BTreeSet::from([b"nested/sub".to_vec(), b"sub".to_vec()]))
+        );
     }
 }

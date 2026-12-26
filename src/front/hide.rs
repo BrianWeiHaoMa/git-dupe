@@ -39,6 +39,7 @@ pub enum Asked<'w> {
 pub enum Fault<'w> {
     Option(&'w [u8]),
     NoPath,
+    Empty,
     Pattern(&'w [u8]),
     Magic(&'w [u8]),
     Newline,
@@ -56,6 +57,10 @@ impl Fault<'_> {
                   goes after '--'",
             ),
             Fault::NoPath => (None, b"hide and unhide need at least one path"),
+            Fault::Empty => (
+                Some(b""),
+                b"is an empty path, and hide and unhide take non-empty literal paths",
+            ),
             Fault::Pattern(word) => (
                 Some(word),
                 b"holds '*', '?', or '[', and hide and unhide take literal paths",
@@ -107,6 +112,7 @@ pub fn read(words: &[Vec<u8>]) -> Asked<'_> {
             return Asked::Misused(Fault::Option(word));
         }
         match operand::literal(bytes) {
+            Err(NotLiteral::Empty) => return Asked::Misused(Fault::Empty),
             Err(NotLiteral::Pattern) => return Asked::Misused(Fault::Pattern(word)),
             Err(NotLiteral::Magic) => return Asked::Misused(Fault::Magic(word)),
             Ok(()) => paths.push(word.as_slice()),

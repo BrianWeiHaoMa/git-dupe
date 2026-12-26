@@ -9,8 +9,8 @@ hidden path; hiding does not version a path, which "git dupe add" does.
 
 A PATH is literal, relative or absolute, cleaned of ".", "..", and extra or
 trailing slashes. No option is taken; a PATH starting with "-" goes after "--".
-The root, a path outside it, and a PATH holding *, ?, or [ or starting with :
-are usage errors.
+An empty PATH, the root, a path outside it, and a PATH holding *, ?, or [ or
+starting with : are usage errors.
 
 It refuses, changing nothing: a PATH inside a nested repository (a directory
 holding .git, such as a submodule checkout), naming that directory; a PATH the

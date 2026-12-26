@@ -13,8 +13,8 @@
 //! the root, and so is a word with a root and no drive. Of an absolute path only the drive
 //! letter is folded; everything after it is compared byte for byte (`Product`, terms).
 //!
-//! An operand is a word the user typed for a path. It is literal: a word that Git would
-//! read as a pattern or as pathspec magic is refused before it is resolved. It is
+//! An operand is a word the user typed for a path. It is literal: an empty word or one
+//! that Git would read as a pattern or as pathspec magic is refused before it is resolved. It is
 //! resolved against the user's prefix, or, when absolute, against the root. `status` and
 //! `add` also read a word beginning with `:/` as a path from the root (G12, G13):
 //! `rooted_or_literal` and `resolve_rooted` are that reading, and `hide` and `unhide`,
@@ -53,6 +53,8 @@ pub enum Cleaned {
 /// Why a word is not a literal path.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotLiteral {
+    /// It is empty (G11, G12, G13).
+    Empty,
     /// It holds `*`, `?`, or `[`, which Git's pathspecs and ignore rules read as a
     /// pattern.
     Pattern,
@@ -63,6 +65,9 @@ pub enum NotLiteral {
 /// Whether `word` can be read as a literal path: G11's and G13's words that are usage
 /// errors whatever the prefix.
 pub fn literal(word: &[u8]) -> Result<(), NotLiteral> {
+    if word.is_empty() {
+        return Err(NotLiteral::Empty);
+    }
     if word.starts_with(b":") {
         return Err(NotLiteral::Magic);
     }

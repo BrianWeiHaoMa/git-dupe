@@ -4,9 +4,11 @@
 //! What the code below cannot show:
 //!
 //! - The order is the guard (`Holds/G13, G14`): the hidden paths and one public listing;
-//!   the refusal of a publicly tracked file operand; every read-only question, `lstat`
-//!   and the private `check-ignore`; then hide-first, the only write of git-dupe's own;
-//!   then the runs. A question that fails ends the command with nothing written.
+//!   the refusal of a publicly tracked file operand; every read-only question, `lstat`,
+//!   `ls-files --stage` when a skipped path lies below a private index entry, and the
+//!   private `check-ignore` (`--no-index`, then indexed with `advice.sparseIndexExpanded=false`
+//!   for unblocked `--no-index`-ignored candidates); then hide-first, the only write of
+//!   git-dupe's own; then the runs. A question that fails ends the command with nothing written.
 //! - The runs capture no stream: their output, prompts (`-p`, `-e`), and exit status are
 //!   Git's. `staging` makes them, and gives Git a list that does not fit on one command
 //!   line on standard input, but under `-p` and `-e` (G23). Every pathspec in them is
@@ -46,7 +48,7 @@ use crate::guards::hide::once_hidden;
 use crate::guards::operand::{self, Cleaned};
 use crate::keeper::{self, Failed, GITDUPE, Hidden};
 use crate::runner::locate::{Workspace, directory_at, present};
-use crate::runner::{End, Failure, Run, records};
+use crate::runner::{End, Failure, NO_SPARSE_ADVICE, Run, records};
 use staging::{Asks, List, NotAdded};
 
 const DRY_RUN: Entry = Entry::both(b'n', "dry-run", Value::None);
@@ -246,15 +248,39 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
         return unchanged(workspace, words);
     }
     let found = found(root, &scope.forms, &skipped);
+    let private_submodules = if decision::needs_private_submodules(&skipped, privately_tracked) {
+        match keeper::private_submodules(workspace) {
+            Ok(submodules) => submodules,
+            Err(failed) => return outcome::failed(failed),
+        }
+    } else {
+        BTreeSet::new()
+    };
     let updating = read.spells(&UPDATE) || read.spells(&REFRESH);
-    let mut pathspecs = Pathspecs::kept(&scope, &skipped, privately_tracked, &found, updating);
+    let mut pathspecs = Pathspecs::kept(
+        &scope,
+        &skipped,
+        privately_tracked,
+        &private_submodules,
+        &found,
+        updating,
+    );
     let asking = !scope.forms.is_empty() || !skipped.is_empty();
     if asking && !NOT_ASKED.iter().any(|entry| read.spells(entry)) {
-        let ignored = match ignored(workspace, &pathspecs.asked(&scope)) {
+        let no_index = match ignored(workspace, &pathspecs.asked(&scope), false) {
             Ok(ignored) => ignored,
             Err(ended) => return ended,
         };
-        pathspecs = pathspecs.answered(&scope, &ignored, privately_tracked);
+        let confirm = pathspecs.to_confirm(&scope, &no_index, privately_tracked);
+        let in_index = if confirm.is_empty() {
+            BTreeSet::new()
+        } else {
+            match ignored(workspace, &confirm, true) {
+                Ok(ignored) => ignored,
+                Err(ended) => return ended,
+            }
+        };
+        pathspecs = pathspecs.answered(&scope, &no_index, &in_index, privately_tracked);
     }
 
     let as_read = if to_hide.is_empty() {
@@ -312,7 +338,7 @@ pub fn add(workspace: &Workspace, read: &Read, words: &[Vec<u8>], operands: &[Op
     let literals: Vec<&[u8]> = scope.literals.iter().map(Vec::as_slice).collect();
     let forced = read.spells(&FORCE);
     if ignored_hint_owed(literal_run, &literals, forced, || {
-        ignore_answer(workspace, &literals).is_ok_and(|ignored| !ignored.is_empty())
+        ignore_answer(workspace, &literals, false).is_ok_and(|ignored| !ignored.is_empty())
     }) {
         lines::write(Level::Hint, IGNORED);
     }
@@ -422,8 +448,12 @@ fn found(root: &Path, forms: &[Vec<u8>], skipped: &[Vec<u8>]) -> Found {
 
 /// The paths among `paths` that the private repository's ignore rules ignore, asked
 /// before the runs: a question that fails ends the command.
-fn ignored(workspace: &Workspace, paths: &[&[u8]]) -> Result<BTreeSet<Vec<u8>>, Outcome> {
-    ignore_answer(workspace, paths).map_err(|failed| match failed {
+fn ignored(
+    workspace: &Workspace,
+    paths: &[&[u8]],
+    with_index: bool,
+) -> Result<BTreeSet<Vec<u8>>, Outcome> {
+    ignore_answer(workspace, paths, with_index).map_err(|failed| match failed {
         Failed::Unreadable => outcome::refuse(
             b"cannot read Git's answer about which paths the private repository ignores",
         ),
@@ -431,21 +461,44 @@ fn ignored(workspace: &Workspace, paths: &[&[u8]]) -> Result<BTreeSet<Vec<u8>>, 
     })
 }
 
+/// The private `check-ignore` run: with `--no-index` for the initial question and the
+/// post-run hint, or without `--no-index` and with `-c advice.sparseIndexExpanded=false`
+/// when confirming against the private index (`Holds/G13, G14`, G19, S5).
+fn check_ignore_run<'r>(
+    private: &'r Path,
+    root: &'r Path,
+    paths: &[&[u8]],
+    with_index: bool,
+) -> Run<'r> {
+    let run = if with_index {
+        Run::private(private, root, ["check-ignore", "-v", "-n", "-z", "--stdin"])
+            .prefixed(NO_SPARSE_ADVICE)
+    } else {
+        Run::private(
+            private,
+            root,
+            ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"],
+        )
+    };
+    run.from(root)
+        .own_paths()
+        .feed(records::ignore_question(paths))
+        .capture_output()
+}
+
 /// The paths among `paths` that the private repository's ignore rules ignore, from one
-/// private `git check-ignore --no-index -v -n -z --stdin` from the root (S5). Exit 1
-/// means none is; any other end, a run that did not start, and an answer that cannot be
-/// read answer nothing.
-fn ignore_answer(workspace: &Workspace, paths: &[&[u8]]) -> Result<BTreeSet<Vec<u8>>, Failed> {
+/// private `git check-ignore` from the root (S5). Exit 1 means none is; any other end, a
+/// run that did not start, and an answer that cannot be read answer nothing.
+fn ignore_answer(
+    workspace: &Workspace,
+    paths: &[&[u8]],
+    with_index: bool,
+) -> Result<BTreeSet<Vec<u8>>, Failed> {
     if paths.is_empty() {
         return Ok(BTreeSet::new());
     }
     let private = workspace.private_directory();
-    let words = ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"];
-    let run = Run::private(&private, workspace.root(), words)
-        .from(workspace.root())
-        .own_paths()
-        .feed(records::ignore_question(paths))
-        .capture_output()
+    let run = check_ignore_run(&private, workspace.root(), paths, with_index)
         .start()
         .map_err(|failure| match failure {
             Failure::TooLong => Failed::TooLong(paths.len()),
@@ -478,179 +531,4 @@ fn skipped_line(count: usize) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::front::table::{self, Reading};
-    use crate::links_and_modes::names_every_byte_string;
-
-    fn read_add(words: &[&str]) -> Vec<Vec<u8>> {
-        words.iter().map(|word| word.as_bytes().to_vec()).collect()
-    }
-
-    fn all(words: &[&str]) -> bool {
-        let words = read_add(words);
-        match table::read(&TABLE, &words) {
-            Reading::Read(read) => all_flag(&read),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn git_acts_without_a_pathspec_under_these_words_alone() {
-        let acts_on_nothing = |words: &[&str]| {
-            let words = read_add(words);
-            match table::read(&TABLE, &words) {
-                Reading::Read(read) => nothing_acted_on(&read),
-                other => panic!("{other:?}"),
-            }
-        };
-        for words in [
-            &["-u"][..],
-            &["--update"],
-            &["-p"],
-            &["--patch"],
-            &["-e"],
-            &["--edit"],
-        ] {
-            assert!(!acts_on_nothing(words), "{words:?}");
-        }
-        for words in [
-            &[][..],
-            &["--refresh"],
-            &["--renormalize"],
-            &["--no-all"],
-            &["--ignore-removal"],
-            &["-n"],
-            &["-v"],
-            &["-f"],
-            &["--chmod=+x"],
-        ] {
-            assert!(acts_on_nothing(words), "{words:?}");
-        }
-    }
-
-    #[test]
-    fn a_skipped_path_that_is_no_name_is_found_before_anything_is_written() {
-        let skipped = [b"notes/a".to_vec(), b"notes/\xff".to_vec()];
-        let found = unnamed(&skipped);
-        if names_every_byte_string() {
-            assert_eq!(found, None);
-        } else {
-            assert_eq!(found, Some(&b"notes/\xff"[..]));
-        }
-        assert_eq!(unnamed(&skipped[..1]), None);
-    }
-
-    #[test]
-    fn the_all_flag_is_its_last_word_alone_or_bundled() {
-        assert!(all(&["-A"]));
-        assert!(all(&["--all"]));
-        assert!(all(&["--no-ignore-removal"]));
-        assert!(all(&["-nA"]));
-        assert!(all(&["--no-all", "-A"]));
-        assert!(all(&["--ignore-removal", "-A"]));
-        assert!(all(&["-A", "--no-all", "-vA"]));
-        assert!(!all(&["-A", "--no-all"]));
-        assert!(!all(&["-A", "--ignore-removal"]));
-        assert!(!all(&["-nv"]));
-        // A value taken as the next word spells nothing.
-        assert!(!all(&["--chmod", "-A"]));
-        assert!(all(&["--chmod", "+x", "-A"]));
-    }
-
-    #[test]
-    fn the_second_run_has_the_words_without_the_all_flag() {
-        let words = read_add(&["-Av", "--chmod", "+x", "--no-ignore-removal", "-n", "--all"]);
-        let Reading::Read(read) = table::read(&TABLE, &words) else {
-            panic!()
-        };
-        assert_eq!(
-            read.options_without(&ALL_FLAG),
-            read_add(&["-v", "--chmod", "+x", "-n"])
-        );
-    }
-
-    #[test]
-    fn the_ignored_hint_follows_exit_1_of_the_literal_run_when_one_is_ignored() {
-        let literal: &[&[u8]] = &[b".env.local"];
-        assert!(ignored_hint_owed(Some(1), literal, false, || true));
-        // The question decides, and is asked only once the rest holds.
-        assert!(!ignored_hint_owed(Some(1), literal, false, || false));
-        for (end, literals, forced) in [
-            (Some(0), literal, false),
-            (Some(128), literal, false),
-            (None, literal, false),
-            (Some(1), &[][..], false),
-            (Some(1), literal, true),
-        ] {
-            let owed = ignored_hint_owed(end, literals, forced, || {
-                panic!("asked after {end:?} {literals:?} {forced}")
-            });
-            assert!(!owed);
-        }
-    }
-
-    #[test]
-    fn the_ignored_hint_is_one_line_naming_the_git_dupe_commands() {
-        let hint = String::from_utf8(IGNORED.to_vec()).unwrap();
-        for part in [
-            "'git dupe add -f <path>'",
-            "'git dupe config advice.addIgnoredFile false'",
-            "plain 'git add' and 'git config' act on the project's repository",
-        ] {
-            assert!(hint.contains(part), "{hint}: {part}");
-        }
-        assert!(!hint.contains('\n'), "{hint}");
-    }
-
-    #[test]
-    fn tracked_only_gates_hide_first_for_those_five_options_alone() {
-        let is_tracked_only = |words: &[&str]| {
-            let words = read_add(words);
-            match table::read(&TABLE, &words) {
-                Reading::Read(read) => tracked_only(&read),
-                other => panic!("{other:?}"),
-            }
-        };
-        for words in [
-            &["-u"][..],
-            &["--update"],
-            &["-p"],
-            &["--patch"],
-            &["-e"],
-            &["--edit"],
-            &["--refresh"],
-            &["--renormalize"],
-            &["-nu"],
-            &["-vp"],
-        ] {
-            assert!(is_tracked_only(words), "{words:?}");
-        }
-        for words in [
-            &[][..],
-            &["--chmod=+x"],
-            &["--chmod", "+x"],
-            &["--chmod", "-u"],
-            &["-n"],
-            &["-v"],
-            &["-f"],
-            &["-N"],
-            &["-A"],
-            &["--all"],
-            &["--no-all"],
-            &["--ignore-removal"],
-            &["--no-ignore-removal"],
-            &["--ignore-errors"],
-            &["--ignore-missing"],
-            &["--sparse"],
-        ] {
-            assert!(!is_tracked_only(words), "{words:?}");
-        }
-    }
-
-    #[test]
-    fn a_count_names_one_path_or_several() {
-        assert!(skipped_line(1).starts_with(b"1 path the project's Git tracks was left"));
-        assert!(skipped_line(3).starts_with(b"3 paths the project's Git tracks were left"));
-    }
-}
+mod tests;

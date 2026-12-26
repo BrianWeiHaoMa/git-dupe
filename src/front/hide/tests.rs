@@ -20,10 +20,7 @@ fn every_word_is_a_path_and_after_the_end_of_options_a_dashed_one_too() {
             &[b"caf\xe9", b"a b\r", b"x!#\\"],
             &[b"caf\xe9", b"a b\r", b"x!#\\"],
         ),
-        (
-            &[b"", b"../x", b"/abs", b"a:b"],
-            &[b"", b"../x", b"/abs", b"a:b"],
-        ),
+        (&[b"../x", b"/abs", b"a:b"], &[b"../x", b"/abs", b"a:b"]),
     ] {
         assert_eq!(read(&words(given)), paths(expected), "{given:?}");
     }
@@ -37,6 +34,8 @@ fn a_help_request_anywhere_before_the_end_of_options_decides() {
         &[b"x", b"-h"],
         &[b"-f", b"--help"],
         &[b"a*", b"-h"],
+        &[b"", b"-h"],
+        &[b"", b"--help"],
         &[b"x", b"-h", b"--", b"y"],
     ] {
         assert_eq!(read(&words(request)), Asked::Help, "{request:?}");
@@ -52,6 +51,10 @@ fn an_option_no_path_and_a_word_that_is_no_literal_path_are_misuses_naming_it() 
         (&[b"-f", b"x"], Fault::Option(word(b"-f"))),
         (&[b"x", b"--force"], Fault::Option(word(b"--force"))),
         (&[b"-"], Fault::Option(word(b"-"))),
+        (&[b""], Fault::Empty),
+        (&[b"--", b""], Fault::Empty),
+        (&[b"one", b""], Fault::Empty),
+        (&[b"--", b"", b"-h"], Fault::Empty),
         (&[b"a*"], Fault::Pattern(word(b"a*"))),
         (&[b"a?"], Fault::Pattern(word(b"a?"))),
         (&[b"a[1]"], Fault::Pattern(word(b"a[1]"))),
@@ -210,4 +213,6 @@ fn a_fault_names_the_word_as_typed_on_one_line() {
     for fault in [Fault::NoPath, Fault::Newline] {
         assert!(!fault.text().contains(&b'\n'), "{fault:?}");
     }
+    assert!(Fault::Empty.text().starts_with(b"'' "));
+    assert!(!Fault::Empty.text().contains(&b'\n'));
 }

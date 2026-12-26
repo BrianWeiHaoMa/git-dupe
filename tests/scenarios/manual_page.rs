@@ -565,6 +565,7 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
                 "git dupe hide and git dupe add are refused, changing nothing, for any path strictly below a directory holding a .git entry",
                 "distinguishes a public submodule checkout (where git-dupe does not attach) from an untracked nested repository.",
                 "name literal paths or a directory first and state that git dupe git runs unguarded (and for add, can stage matching project files).",
+                "An explicit empty path operand (\"\") to git dupe add (or stage), status, hide, or unhide is a usage error, exit 129, before anything changes",
             ],
         ),
     ];

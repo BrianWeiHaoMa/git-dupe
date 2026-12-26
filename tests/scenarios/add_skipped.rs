@@ -334,3 +334,221 @@ fn option_words_reach_gits_add_as_written() {
         }
     });
 }
+
+/// A private sparse checkout omitting a negating `notes/.gitignore` (`!keep.dat` over
+/// root `*.dat`) still keeps a skipped publicly tracked `notes/keep.dat` out of the
+/// private index and committed tree across `add .`, `add -A`, `add notes/`, `stage .`,
+/// and `add -f notes/` (G14, F6).
+#[test]
+fn private_sparse_negating_gitignore_keeps_skipped_public_file_unstaged() {
+    under_each_release(|s| {
+        for (index, words) in [
+            &["dupe", "add", "."][..],
+            &["dupe", "add", "-A"],
+            &["dupe", "add", "notes/"],
+            &["dupe", "stage", "."],
+            &["dupe", "add", "-f", "notes/"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = s.dir().join(format!("private-sparse-{index}"));
+            s.attached_project(&dir);
+            s.git(["switch", "-qc", "team"]).from(&dir).succeeds();
+            write(&dir, "notes/keep.dat", b"public\n");
+            s.git(["add", "notes/keep.dat"]).from(&dir).succeeds();
+            write(&dir, ".gitignore", b"*.dat\n");
+            s.git(["add", ".gitignore"]).from(&dir).succeeds();
+            s.commit_public(&dir);
+            s.git(["switch", "-q", "main"]).from(&dir).succeeds();
+
+            write(&dir, "notes/a.md", b"first\n");
+            write(&dir, "notes/.gitignore", b"!keep.dat\n");
+            s.git(["dupe", "add", "notes/"]).from(&dir).succeeds();
+            private_commit(s, &dir);
+            s.git([
+                "dupe",
+                "sparse-checkout",
+                "set",
+                "--no-cone",
+                "/*",
+                "!/notes/.gitignore",
+            ])
+            .from(&dir)
+            .succeeds();
+            assert!(!dir.join("notes/.gitignore").exists());
+
+            s.git(["switch", "-q", "team"]).from(&dir).succeeds();
+            write(&dir, "notes/a.md", b"second\n");
+            let public_before = s.git(["ls-files", "--stage", "-z"]).from(&dir).succeeds();
+
+            let output = s.git(words).from(&dir).run();
+            skipped_one(&output);
+            let diff = s
+                .private(&dir)
+                .git(["diff", "--cached", "--name-status", "-z"])
+                .succeeds();
+            assert_eq!(diff.stdout, b"M\0notes/a.md\0", "{words:?}: {diff:?}");
+            staged_blob(s, &dir, "notes/a.md", b"second\n");
+            not_in_private_index(s, &dir, "notes/keep.dat");
+            let public_after = s.git(["ls-files", "--stage", "-z"]).from(&dir).succeeds();
+            assert_eq!(public_after.stdout, public_before.stdout, "{words:?}");
+
+            private_commit(s, &dir);
+            let tree = s
+                .private(&dir)
+                .git(["ls-tree", "-r", "--name-only", "-z", "HEAD"])
+                .succeeds();
+            let committed: Vec<&[u8]> = tree
+                .stdout
+                .split(|&byte| byte == 0)
+                .filter(|entry| !entry.is_empty())
+                .collect();
+            assert!(committed.contains(&b"notes/a.md".as_slice()), "{tree:?}");
+            assert!(
+                !committed.contains(&b"notes/keep.dat".as_slice()),
+                "{tree:?}"
+            );
+        }
+    });
+}
+
+/// An untracked hidden directory ignored by `--no-index` but re-included by a private
+/// sparse checkout's off-disk `.gitignore` keeps its form pathspec and stages without `-f`
+/// (G15).
+#[test]
+fn private_sparse_negating_gitignore_stages_re_included_untracked_hidden_dir() {
+    under_each_release(|s| {
+        for (index, words) in [
+            &["dupe", "add", "."][..],
+            &["dupe", "add", "./"],
+            &["dupe", "stage", "."],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = s.dir().join(format!("sparse-form-{index}"));
+            s.attached_project(&dir);
+            write(&dir, ".gitignore", b"box/\n");
+            s.git(["add", ".gitignore"]).from(&dir).succeeds();
+            s.commit_public(&dir);
+
+            write(&dir, "sub/.gitignore", b"!box/\n");
+            s.git(["dupe", "add", "sub/.gitignore"])
+                .from(&dir)
+                .succeeds();
+            s.git(["dupe", "hide", "sub/box"]).from(&dir).succeeds();
+            private_commit(s, &dir);
+            s.git([
+                "dupe",
+                "sparse-checkout",
+                "set",
+                "--no-cone",
+                "/*",
+                "!/sub/.gitignore",
+            ])
+            .from(&dir)
+            .succeeds();
+            assert!(!dir.join("sub/.gitignore").exists());
+
+            write(&dir, "sub/box/draft.md", b"private\n");
+            let output = s.git(words).from(&dir.join("sub/box")).run();
+            assert_eq!(output.end, End::Code(0), "{words:?}: {output:?}");
+            staged_blob(s, &dir, "sub/box/draft.md", b"private\n");
+        }
+    });
+}
+
+/// Index-aware confirmation keeps both boundaries: an ignored hidden directory holding a
+/// privately tracked file moves to the `-u` second run without failing exit 1, and a
+/// `--no-index`-ignored skipped path with a privately tracked file strictly below it keeps
+/// its exclusion even when an off-disk `.gitignore` negates it (G13, G14, G15).
+#[test]
+fn tracked_below_boundaries_hold_in_private_ignore_confirmation() {
+    under_each_release(|s| {
+        let dir = s.dir().join("tracked-below");
+        s.attached_project(&dir);
+        s.git(["switch", "-qc", "team"]).from(&dir).succeeds();
+        write(&dir, "notes/box.box", b"public\n");
+        write(&dir, ".gitignore", b"*.box\nignored_dir/\n");
+        s.git(["add", "-f", ".gitignore", "notes/box.box"])
+            .from(&dir)
+            .succeeds();
+        s.commit_public(&dir);
+        s.git(["switch", "-q", "main"]).from(&dir).succeeds();
+
+        write(&dir, "notes/a.md", b"first\n");
+        write(&dir, "notes/.gitignore", b"!box.box\n");
+        write(&dir, "notes/box.box/priv.md", b"private-below\n");
+        write(&dir, "ignored_dir/tracked.md", b"before\n");
+        s.git(["dupe", "add", "-f", "notes/", "ignored_dir/"])
+            .from(&dir)
+            .succeeds();
+        private_commit(s, &dir);
+        s.git([
+            "dupe",
+            "sparse-checkout",
+            "set",
+            "--no-cone",
+            "/*",
+            "!/notes/.gitignore",
+        ])
+        .from(&dir)
+        .succeeds();
+        assert!(!dir.join("notes/.gitignore").exists());
+
+        // Bring public `notes/box.box` into the public index without clobbering disk.
+        s.git(["read-tree", "team"]).from(&dir).succeeds();
+        write(&dir, ".gitignore", b"*.box\nignored_dir/\n");
+        write(&dir, "notes/a.md", b"second\n");
+        write(&dir, "notes/box.box/extra.txt", b"under-skipped\n");
+        write(&dir, "ignored_dir/tracked.md", b"after\n");
+        write(&dir, "ignored_dir/untracked.txt", b"ignored\n");
+
+        let output = s.git(["dupe", "add", "."]).from(&dir).run();
+        skipped_one(&output);
+        staged_blob(s, &dir, "notes/a.md", b"second\n");
+        staged_blob(s, &dir, "ignored_dir/tracked.md", b"after\n");
+        not_in_private_index(s, &dir, "ignored_dir/untracked.txt");
+        not_in_private_index(s, &dir, "notes/box.box");
+        not_in_private_index(s, &dir, "notes/box.box/extra.txt");
+    });
+}
+
+/// A skipped public path strictly below a `160000` private submodule entry gets no
+/// exclusion pathspec, so `add .`, `add -A`, and `add -f .` do not fail exit 128 and still
+/// stage sibling private files while leaving the public path unstaged (G13, G14).
+#[test]
+fn skipped_path_below_private_submodule_drops_exclusion_even_with_force() {
+    under_each_release(|s| {
+        let dir = daily_edited(s, "private-gitlink");
+        let head = String::from_utf8(s.private(&dir).git(["rev-parse", "HEAD"]).succeeds().stdout)
+            .unwrap();
+        let oid = head.trim();
+        write(&dir, "sub/public.txt", b"public\n");
+        s.git(["add", "sub/public.txt"]).from(&dir).succeeds();
+        s.commit_public(&dir);
+        s.private(&dir)
+            .git([
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{oid},sub"),
+            ])
+            .succeeds();
+        private_commit(s, &dir);
+
+        for words in [
+            &["dupe", "add", "."][..],
+            &["dupe", "add", "-A"],
+            &["dupe", "add", "-f", "."],
+        ] {
+            write(&dir, "notes/today.md", b"today\n");
+            let output = s.git(words).from(&dir).run();
+            skipped_one(&output);
+            staged_blob(s, &dir, "notes/today.md", b"today\n");
+            not_in_private_index(s, &dir, "sub/public.txt");
+            s.private(&dir).git(["reset", "-q"]).succeeds();
+        }
+    });
+}

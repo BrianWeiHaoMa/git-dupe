@@ -86,15 +86,8 @@ fn a_word_holding_a_pattern_byte_or_beginning_with_a_colon_is_not_literal() {
             word.escape_ascii()
         );
     }
-    for word in [
-        &b"a:b"[..],
-        b"-x",
-        b"notes/",
-        b"",
-        b"a]",
-        b"caf\xe9",
-        b"x!#\\ ",
-    ] {
+    assert_eq!(literal(b""), Err(NotLiteral::Empty));
+    for word in [&b"a:b"[..], b"-x", b"notes/", b"a]", b"caf\xe9", b"x!#\\ "] {
         assert_eq!(literal(word), Ok(()), "{}", word.escape_ascii());
     }
 }
@@ -127,6 +120,7 @@ fn a_word_beginning_with_colon_slash_is_a_literal_path_from_the_root() {
             word.escape_ascii()
         );
     }
+    assert_eq!(rooted_or_literal(b""), Err(NotLiteral::Empty));
     assert_eq!(rooted_or_literal(b"a*"), Err(NotLiteral::Pattern));
     assert_eq!(rooted_or_literal(b"notes/"), Ok(()));
 

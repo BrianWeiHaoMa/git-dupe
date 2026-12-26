@@ -86,3 +86,107 @@ fn no_question_of_the_project_s_sparse_index_prints_git_s_advice_on_expanding_it
         );
     });
 }
+
+/// When `add` confirms `--no-index`-ignored candidates against a private `--sparse-index`,
+/// `-c advice.sparseIndexExpanded=false` silences Git's sparse-index expansion advice on
+/// that `check-ignore` run even when enabled in configuration or before `dupe` (G19, S5).
+#[test]
+fn indexed_private_check_ignore_in_add_silences_sparse_index_advice() {
+    use crate::harness::run_traced;
+    under_each_release(|s| {
+        let root = s.dir().join("private-sparse-index");
+        s.attached_project(&root);
+        s.git(["switch", "-qc", "team"]).from(&root).succeeds();
+        write(&root, ".gitignore", b"*.log\n");
+        write(&root, "notes/shared.log", b"public\n");
+        write(&root, "notes/shared.md", b"public\n");
+        s.git([
+            "add",
+            "-f",
+            ".gitignore",
+            "notes/shared.log",
+            "notes/shared.md",
+        ])
+        .from(&root)
+        .succeeds();
+        s.commit_public(&root);
+        s.git(["switch", "-q", "main"]).from(&root).succeeds();
+
+        write(&root, "notes/a.md", b"private\n");
+        write(&root, "pkg/deep/b.md", b"private\n");
+        dupe_succeeds(s, &root, &["add", "notes/", "pkg/"]);
+        private_commit(s, &root);
+        dupe_succeeds(
+            s,
+            &root,
+            &[
+                "sparse-checkout",
+                "set",
+                "--cone",
+                "--sparse-index",
+                "notes",
+            ],
+        );
+        dupe_succeeds(s, &root, &["config", "advice.sparseIndexExpanded", "true"]);
+        // Confirm the private index actually holds a sparse directory entry `pkg/`.
+        let index = s.private(&root).git(["ls-files", "--sparse"]).succeeds();
+        let mut entries = index.stdout.split(|&byte| byte == b'\n');
+        assert!(entries.any(|entry| entry == b"pkg/"), "{index:?}");
+
+        s.git(["switch", "-q", "team"]).from(&root).succeeds();
+        write(&root, "notes/a.md", b"edited\n");
+        let trace = s.dir().join("private-sparse-index.trace");
+        let (with_confirm, runs) = run_traced(
+            s.git([
+                "-c",
+                "advice.sparseIndexExpanded=true",
+                "dupe",
+                "add",
+                "notes/",
+            ])
+            .from(&root),
+            &trace,
+        );
+        assert_eq!(with_confirm.end, End::Code(0), "{with_confirm:?}");
+        // Verify the indexed private `check-ignore` actually ran and carried the setting.
+        let own = runs.own();
+        let indexed_check = own
+            .words()
+            .iter()
+            .zip(own.commands())
+            .find(|(words, cmd)| {
+                *cmd == b"check-ignore" && !words.iter().any(|w| w == b"--no-index")
+            })
+            .map(|(words, _)| words)
+            .expect("indexed private check-ignore must run");
+        let cmd_at = indexed_check
+            .iter()
+            .position(|w| w == b"check-ignore")
+            .unwrap();
+        assert!(
+            indexed_check[..cmd_at]
+                .windows(2)
+                .any(|pair| pair[0] == b"-c" && pair[1] == b"advice.sparseIndexExpanded=false"),
+            "missing -c advice.sparseIndexExpanded=false before check-ignore: {indexed_check:?}"
+        );
+
+        // Compare stderr byte for byte against `-f`, which skips indexed `check-ignore`:
+        // running indexed `check-ignore` must add no Git advice or extra diagnostics.
+        let without_confirm = s
+            .git([
+                "-c",
+                "advice.sparseIndexExpanded=true",
+                "dupe",
+                "add",
+                "-f",
+                "notes/",
+            ])
+            .from(&root)
+            .run();
+        assert_eq!(without_confirm.end, End::Code(0), "{without_confirm:?}");
+        assert_eq!(
+            with_confirm.stderr, without_confirm.stderr,
+            "indexed check-ignore added stderr output:\nwith={with_confirm:?}\nwithout={without_confirm:?}"
+        );
+    });
+}

@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{self, Path};
 
-use super::operand;
+use super::operand::{self, NotLiteral};
 
 /// Whether the words are refused before any run of `clean`'s own: `-X`, whose candidates
 /// are the ignored paths that git-dupe's patterns un-ignore, given together with a pattern
@@ -61,7 +61,10 @@ pub fn refused_beyond_a_link<'p>(
 /// `--literal-pathspecs`, and for `top`, `literal`, or `icase` magic on a word holding
 /// none of the four bytes, the answer is over-inclusive (`Holds/G16`).
 pub fn non_literal(word: &[u8]) -> bool {
-    (operand::literal(word).is_err() && word != b":/")
+    (matches!(
+        operand::literal(word),
+        Err(NotLiteral::Pattern | NotLiteral::Magic)
+    ) && word != b":/")
         || (word.contains(&b'\\') && !path::is_separator('\\'))
 }
 

@@ -72,4 +72,7 @@ refusal names the outermost such directory and distinguishes a public submodule
 checkout (where git-dupe does not attach) from an untracked nested repository.
 In git dupe status and git dupe add, pattern and pathspec-magic usage errors
 name literal paths or a directory first and state that git dupe git runs
-unguarded (and for add, can stage matching project files).
+unguarded (and for add, can stage matching project files). An explicit empty
+path operand ("") to git dupe add (or stage), status, hide, or unhide is a
+usage error, exit 129, before anything changes; git dupe clean keeps passing
+its operands to Git.

@@ -92,6 +92,7 @@ mod done_when_bare_worktrees;
 mod done_when_two_machines;
 mod done_when_windows;
 mod done_when_worktrees;
+mod empty_operands;
 mod git;
 mod git_floor;
 mod gitdupe;

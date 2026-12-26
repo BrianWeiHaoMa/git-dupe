@@ -193,13 +193,14 @@ impl<'w> Read<'w> {
         self.lacking_a_value
     }
 
-    /// The first operand that is a usage error whatever the user's directory: a pattern,
-    /// or magic other than a leading `:/` (G12, G13).
+    /// The first operand that is a usage error whatever the user's directory: an empty
+    /// path, a pattern, or magic other than a leading `:/` (G12, G13).
     pub fn not_literal(&self) -> Option<Fault<'w>> {
         self.operands
             .iter()
             .find_map(|&word| match operand::rooted_or_literal(word) {
                 Ok(()) => None,
+                Err(NotLiteral::Empty) => Some(Fault::Empty),
                 Err(NotLiteral::Pattern) => Some(Fault::Pattern(word)),
                 Err(NotLiteral::Magic) => Some(Fault::Magic(word)),
             })
@@ -296,6 +297,8 @@ fn short_word(table: &'static [Entry], letters: &[u8]) -> Option<(Vec<&'static E
 pub enum Fault<'w> {
     /// An option word the table does not hold (G26).
     NotHeld(&'w [u8]),
+    /// An empty path operand (G12, G13).
+    Empty,
     /// An operand holding `*`, `?`, or `[`.
     Pattern(&'w [u8]),
     /// An operand beginning with `:` other than `:/`.
@@ -332,7 +335,7 @@ impl Fault<'_> {
             b"add" => b" and can stage matching project files",
             _ => b"",
         };
-        let (word, fault): (_, Vec<u8>) = match self {
+        let (word, fault): (&[u8], Vec<u8>) = match self {
             Fault::NotHeld(word) => (
                 word,
                 [
@@ -344,6 +347,15 @@ impl Fault<'_> {
                     &unguarded,
                     b" gives it to Git unguarded",
                     deletes,
+                ]
+                .concat(),
+            ),
+            Fault::Empty => (
+                b"",
+                [
+                    b"is an empty path, which git dupe ",
+                    command,
+                    b" does not accept; name a path or '.' instead",
                 ]
                 .concat(),
             ),

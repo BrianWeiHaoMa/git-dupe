@@ -17,7 +17,7 @@ Options, each meaning what it means to Git, with its value attached:
   --column[=<options>], --no-column
   --renames, --no-renames          -M[<n>], --find-renames[=<n>]
 
-A path is literal, relative to the current directory or absolute, and ":/"
-begins one at the root. Any other option, an abbreviation, and a path that
-holds *, ?, or [, or begins with ":" other than ":/", are usage errors.
-"git dupe git status ..." runs any of them as Git's own status, unconfined.
+A path is non-empty and literal, relative or absolute; ":/" starts at the root.
+Any other option, an abbreviation, and a path holding *, ?, or [, or starting
+with ":" other than ":/", are usage errors; "git dupe git status ..." runs
+those as Git's own status, unconfined.

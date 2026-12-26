@@ -17,7 +17,7 @@ Options, each meaning what it means to Git:
   --renormalize   --refresh       --ignore-errors   --ignore-missing
   --sparse        --chmod=(+|-)x, or --chmod (+|-)x
 
-A path is literal, relative or absolute; ":/" starts at the root. Any other
-option, an abbreviation, -i, --pathspec-from-file, or a path holding *, ?, or [
-or starting with ":" other than ":/" is a usage error. "git dupe git add ..."
-runs any of them unguarded and can stage matching project files.
+A path is non-empty and literal, relative or absolute; ":/" starts at the root.
+Any other option, an abbreviation, -i, --pathspec-from-file, or a path holding
+*, ?, or [ or starting with ":" other than ":/" is a usage error; "git dupe git
+add ..." runs those unguarded and can stage matching project files.
