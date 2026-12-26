@@ -7,12 +7,13 @@ hidden path the project's Git can now see (counted in a hint), and each that
 another worktree still hides, naming it.
 
 Without --force it refuses, changing nothing, while the private repository has
-uncommitted changes, cannot be read (run "git dupe init" first), or has a commit
-on a private branch, tag, stash entry, or detached HEAD on no remote-tracking
-branch as stored (replace refs and grafts set aside; with no remote, every
-commit counts): push branches, push "<tag>~0:refs/heads/<name>" for a tag or
-"HEAD:refs/heads/<name>" for a detached HEAD, and pop (commit, push) or drop
-entries of "git dupe stash list".
+uncommitted changes, an unapplied merge or rebase autostash (finish or quit it
+first, or abort while a merge or rebase stands), cannot be read (run "git dupe
+init" first), or has a commit on a private branch, tag, stash entry, or
+detached HEAD on no remote-tracking branch as stored (replace refs and grafts
+set aside; with no remote, every commit counts): push branches, push
+"<tag>~0:refs/heads/<name>" for a tag or "HEAD:refs/heads/<name>" for a
+detached HEAD, and pop (commit, push) or drop entries of "git dupe stash list".
 
 --force detaches all the same. History removed by "git dupe detach --force" is
 gone; git-dupe keeps no copy. It also completes an interrupted detach.

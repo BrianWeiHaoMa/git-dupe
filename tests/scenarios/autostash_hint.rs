@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::{
     End, MERGE_HEAD, MERGE_IN_PROGRESS_HINT as MERGE, STOPPED_REBASE_HINT, Scenario, asked_after,
-    dupe_succeeds, gits_then_one_hint, hinted, holds, private_add, private_alias, private_commit,
-    text, transfer_asked_after, under_each_release, unhinted, write,
+    dupe_succeeds, gits_then_one_hint, hinted, holds, migrate_private_to_reftable, private_add,
+    private_alias, private_commit, text, transfer_asked_after, under_each_release, unhinted, write,
+    write_executable,
 };
 
 /// The commands the hint after an autostash that came back with conflicts names.
@@ -26,6 +27,33 @@ const AUTOSTASH: [&[u8]; 4] = [
     b"'git dupe stash drop'",
     b"'git dupe reset --hard'",
     b"'git dupe stash pop'",
+];
+
+/// The commands the hint after a paused `merge --no-commit --autostash` names.
+const MERGE_AUTOSTASH_PENDING: [&[u8]; 5] = [
+    b"'git dupe commit'",
+    b"--allow-empty",
+    b"'git dupe merge --abort'",
+    b"'git dupe merge --quit'",
+    b"plain 'git stash pop' acts on the project's repository",
+];
+
+/// The commands the hint after a paused `merge --squash --autostash` names (no `--abort`).
+const SQUASH_AUTOSTASH_PENDING: [&[u8]; 4] = [
+    b"'git dupe commit'",
+    b"--allow-empty",
+    b"'git dupe merge --quit'",
+    b"plain 'git stash pop' acts on the project's repository",
+];
+
+/// The commands the hint after a detaching `checkout -m` / `switch -m` with conflicts names.
+const DETACHED_CARRIED: [&[u8]; 6] = [
+    b"HEAD is now detached",
+    b"'git dupe add <path>'",
+    b"'git dupe stash drop'",
+    b"'git dupe reset --hard'",
+    b"'git dupe stash pop'",
+    b"'git dupe switch -c <new-branch-name>'",
 ];
 
 /// An attached workspace whose private `notes.txt` and `other.txt` read `one` and `other`
@@ -259,8 +287,15 @@ fn the_unmerged_entries_are_asked_about_once_after_a_run_that_exited_0() {
     under_each_release(|s| {
         let root = fixture(s);
         let unmerged_entries: &[&str] = &["ls-files", "-u", "-z"];
+        let merge_autostash: &[&str] = &["show-ref", "--verify", "-q", "MERGE_AUTOSTASH"];
         let merge = ["merge", "--no-edit", "side"];
-        asked_after(s, &root, &merge, End::Code(0), &[unmerged_entries]);
+        asked_after(
+            s,
+            &root,
+            &merge,
+            End::Code(0),
+            &[unmerged_entries, merge_autostash],
+        );
         s.private(&root)
             .git(["reset", "-q", "--hard", "start"])
             .succeeds();
@@ -274,7 +309,7 @@ fn the_unmerged_entries_are_asked_about_once_after_a_run_that_exited_0() {
             &root,
             &["merge", "--abort"],
             End::Code(0),
-            &[unmerged_entries],
+            &[unmerged_entries, merge_autostash],
         );
         asked_after(s, &root, &["rebase", "side"], End::Code(1), &[]);
         asked_after(
@@ -370,5 +405,221 @@ fn the_unmerged_entries_are_asked_about_once_after_a_pull_that_exited_0() {
         private_add(s, &root, "notes.txt");
         private_commit(s, &root);
         transfer_asked_after(s, &root, &pull, End::Code(1), true, &[MERGE_HEAD]);
+    });
+}
+
+#[test]
+fn paused_autostash_merge_and_completing_commit_hints_cover_conflict_clean_squash_and_reftable() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        // Make `main` and `side` both modify `notes.txt` so `--no-commit --autostash -Xtheirs`
+        // pauses cleanly, then `commit --no-edit` reapplies the autostash with conflicts.
+        write(&root, "notes.txt", b"main-line\n");
+        private_add(s, &root, "notes.txt");
+        private_commit(s, &root);
+        s.private(&root).git(["tag", "-f", "start"]).succeeds();
+
+        // 1. Paused `merge --no-ff --no-commit --autostash` -> pending hint, then
+        //    completing `commit --no-edit` conflicting on autostash -> `AUTOSTASH` hint.
+        edited(s, &root);
+        let paused = hinted(
+            s,
+            &root,
+            &[
+                "merge",
+                "--no-ff",
+                "--no-commit",
+                "--autostash",
+                "-Xtheirs",
+                "side",
+            ],
+            &MERGE_AUTOSTASH_PENDING,
+        );
+        assert_eq!(paused.end, End::Code(0), "{paused:?}");
+        assert!(!unmerged(s, &root));
+        // `--dry-run` leaves `MERGE_AUTOSTASH` pending and prints no hint.
+        let dry = unhinted(s, &root, &["commit", "--dry-run"]);
+        assert_eq!(dry.end, End::Code(0), "{dry:?}");
+        let completed = hinted(s, &root, &["commit", "--no-edit"], &AUTOSTASH);
+        assert_eq!(completed.end, End::Code(0), "{completed:?}");
+        assert!(unmerged(s, &root));
+        assert_eq!(stashed(s, &root), 1);
+
+        // 2. Clean completing commit (autostash on untouched `other.txt` reapplies cleanly)
+        //    must stay quiet.
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        s.private(&root).git(["stash", "clear"]).succeeds();
+        write(&root, "other.txt", b"clean-autostash\n");
+        let paused = hinted(
+            s,
+            &root,
+            &["merge", "--no-commit", "--autostash", "-Xtheirs", "side"],
+            &MERGE_AUTOSTASH_PENDING,
+        );
+        assert_eq!(paused.end, End::Code(0), "{paused:?}");
+        let clean_commit = unhinted(s, &root, &["commit", "--no-edit"]);
+        assert_eq!(clean_commit.end, End::Code(0), "{clean_commit:?}");
+        assert!(!unmerged(s, &root));
+        assert_eq!(
+            fs::read(root.join("other.txt")).unwrap(),
+            b"clean-autostash\n"
+        );
+
+        // 3. Paused `merge --squash --autostash`: no `MERGE_HEAD`, so hint omits
+        //    `merge --abort`, and completing `commit -m sq` with conflict prints `AUTOSTASH`.
+        edited(s, &root);
+        let squashed = hinted(
+            s,
+            &root,
+            &["merge", "--squash", "--autostash", "-Xtheirs", "side"],
+            &SQUASH_AUTOSTASH_PENDING,
+        );
+        assert_eq!(squashed.end, End::Code(0), "{squashed:?}");
+        assert!(!holds(&squashed.stderr, b"merge --abort"), "{squashed:?}");
+        let sq_commit = hinted(s, &root, &["commit", "-m", "sq"], &AUTOSTASH);
+        assert_eq!(sq_commit.end, End::Code(0), "{sq_commit:?}");
+        assert!(unmerged(s, &root));
+
+        // 4. Ordinary commit exiting 0 adds zero extra Git runs (G22).
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        s.private(&root).git(["stash", "clear"]).succeeds();
+        write(&root, "other.txt", b"ordinary\n");
+        private_add(s, &root, "other.txt");
+        asked_after(s, &root, &["commit", "-m", "ordinary"], End::Code(0), &[]);
+
+        // 5. Under `reftable` storage (Git 2.48+ / 2.56.0): paused merge and completing
+        //    commit both work even though `MERGE_AUTOSTASH` is not a file on disk.
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        if migrate_private_to_reftable(s, &root, "autostash_hint: reftable MERGE_AUTOSTASH") {
+            edited(s, &root);
+            let paused = hinted(
+                s,
+                &root,
+                &["merge", "--no-commit", "--autostash", "-Xtheirs", "side"],
+                &MERGE_AUTOSTASH_PENDING,
+            );
+            assert_eq!(paused.end, End::Code(0), "{paused:?}");
+            assert!(!root.join(".git/dupe/MERGE_AUTOSTASH").exists());
+            let completed = hinted(s, &root, &["commit", "--no-edit"], &AUTOSTASH);
+            assert_eq!(completed.end, End::Code(0), "{completed:?}");
+            assert!(unmerged(s, &root));
+        }
+    });
+}
+
+#[test]
+fn detaching_checkout_merge_with_conflicts_prefers_conflict_hint_over_switch_dash() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        // Track a public file and leave an uncommitted public edit so following the private
+        // hint never touches the project's edit.
+        write(&root, "README.md", b"public-base\n");
+        s.git(["add", "README.md"]).from(&root).succeeds();
+        s.commit_public(&root);
+        write(&root, "README.md", b"public-edit\n");
+
+        let side_hash = String::from_utf8(
+            s.private(&root)
+                .git(["rev-parse", "side"])
+                .succeeds()
+                .stdout,
+        )
+        .unwrap();
+        let side_hash = side_hash.trim().to_owned();
+        s.private(&root).git(["tag", "side-tag", "side"]).succeeds();
+
+        for words in [
+            &["checkout", "-m", side_hash.as_str()][..],
+            &["checkout", "-m", "side-tag"],
+            &["checkout", "-m", "side^0"],
+            &["checkout", "--merg", "side^0"],
+            &["checkout", "--m", "side^0"],
+            &["switch", "-m", "--detach", "side"],
+            &["switch", "--merg", "--detach", "side"],
+        ] {
+            edited(s, &root);
+            let ours = hinted(s, &root, words, &DETACHED_CARRIED);
+            assert_eq!(ours.end, End::Code(0), "{words:?}: {ours:?}");
+            assert!(unmerged(s, &root), "{words:?}");
+            assert!(
+                !holds(&ours.stderr, b"'git dupe switch -'"),
+                "offered switch - over conflicts for {words:?}: {ours:?}"
+            );
+            // Conditioned stash/reset wording stays accurate on 2.43.0 and 2.55.0+.
+            let stderr = String::from_utf8_lossy(&ours.stderr);
+            let hint = stderr.lines().last().unwrap();
+            let conditioned = hint.find("where Git also kept them").unwrap();
+            assert!(hint.find("'git dupe add <path>'").unwrap() < conditioned);
+            assert!(hint.find("'git dupe stash drop'").unwrap() > conditioned);
+            assert!(hint.find("'git dupe reset --hard'").unwrap() > conditioned);
+            assert!(hint.find("'git dupe stash pop'").unwrap() > conditioned);
+
+            // Reset back to `main` for next spelling.
+            s.private(&root).git(["reset", "-q", "--hard"]).succeeds();
+            s.private(&root).git(["switch", "-q", "main"]).succeeds();
+        }
+
+        // Following the hint's resolve + `switch -c` keeps commits and preserves the
+        // public edit.
+        edited(s, &root);
+        hinted(s, &root, &["checkout", "-m", &side_hash], &DETACHED_CARRIED);
+        write(&root, "notes.txt", b"resolved\n");
+        dupe_succeeds(s, &root, &["add", "notes.txt"]);
+        dupe_succeeds(s, &root, &["switch", "-c", "saved"]);
+        assert_eq!(fs::read(root.join("README.md")).unwrap(), b"public-edit\n");
+
+        // Clean control: detaching `checkout -m` with no conflicts falls through to the
+        // normal detached-`HEAD` hint naming `switch -c` and `switch -`.
+        s.private(&root).git(["reset", "-q", "--hard"]).succeeds();
+        s.private(&root).git(["switch", "-q", "main"]).succeeds();
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        let clean = hinted(
+            s,
+            &root,
+            &["checkout", "-m", "side^0"],
+            &[
+                b"'git dupe switch -c <new-branch-name>'",
+                b"'git dupe switch -'",
+            ],
+        );
+        assert_eq!(clean.end, End::Code(0), "{clean:?}");
+
+        // Failed post-run state query emits no hint and keeps Git's exit 0. Use `$GIT_DIR`
+        // rather than interpolating an absolute path into single quotes so paths holding
+        // apostrophes stay valid shell syntax.
+        s.private(&root).git(["switch", "-q", "main"]).succeeds();
+        edited(s, &root);
+        let head = root.join(".git/dupe/HEAD");
+        write_executable(
+            s,
+            &root.join(".git/dupe/hooks/post-checkout"),
+            b"#!/bin/sh\nprintf 'broken\\n' > \"$GIT_DIR/HEAD\"\n",
+        );
+        let gits = s
+            .private(&root)
+            .git(["-c", "help.autocorrect=0", "checkout", "-m", "side^0"])
+            .run();
+        fs::write(&head, b"ref: refs/heads/main\n").unwrap();
+        edited(s, &root);
+        let ours = s
+            .git(["dupe", "checkout", "-m", "side^0"])
+            .from(&root)
+            .run();
+        assert_eq!(gits.end, End::Code(0), "{gits:?}");
+        assert_eq!(ours.end, gits.end, "{ours:?}");
+        assert_eq!(ours.stdout, gits.stdout, "{ours:?}");
+        let trailing = ours
+            .stderr
+            .strip_prefix(gits.stderr.as_slice())
+            .unwrap_or_else(|| panic!("not Git's output first: {ours:?}"));
+        assert!(!holds(trailing, b"hint: "), "{ours:?}");
     });
 }

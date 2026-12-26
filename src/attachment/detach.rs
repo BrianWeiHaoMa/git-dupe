@@ -3,17 +3,23 @@
 //!
 //! 1. A region that stands beyond a symbolic link at `.git/info` refuses, with or without
 //!    `--force`, before any run, because no write can delete it there.
-//! 2. Without `--force`, the private runs decide, each from the root, its standard error
-//!    Git's and its output captured: `--no-optional-locks status`, so that the private
-//!    index is left as it was (S8); `stash list`; `rev-parse -q --verify HEAD`, whose exit
-//!    1 is an unborn `HEAD`; `config`, whose exit status alone says whether a remote is
-//!    configured; and `--no-replace-objects rev-list`, with `GIT_GRAFT_FILE` set to
-//!    `/dev/null` and Git's advice on grafts off, fed the stash hashes and `HEAD`'s byte
-//!    for byte, with `--not --remotes` only where a remote is configured, so that it walks
-//!    the history as stored, a replace ref and a grafts file set aside. Whether an answer
-//!    is empty is all that is read of it. A run that fails, or does not start, is a
-//!    private repository that cannot be read, and refuses; one killed by a signal ends the
-//!    command with 128 plus its number. Nothing has changed.
+//! 2. Without `--force`, the private runs and `lstat` checks decide, each run from the
+//!    root, its standard error Git's and its output captured: `--no-optional-locks status`,
+//!    so that the private index is left as it was (S8); `lstat` of a stopped rebase's
+//!    `autostash` (`rebase-merge/autostash` when `rebase-merge` is a directory, or
+//!    `rebase-apply/autostash` when `rebase-apply` is a directory holding a file
+//!    `rebasing`) and of a pending merge autostash (`MERGE_AUTOSTASH` regular file, else
+//!    `show-ref --verify -q MERGE_AUTOSTASH` for `reftable` storage, S12); `stash list
+//!    --encoding=UTF-8 --format=%H`, each line validated as 40 or 64 lowercase ASCII hex
+//!    digits (R5, S12); `rev-parse -q --verify HEAD`, whose exit 1 is an unborn `HEAD`;
+//!    `config`, whose exit status alone says whether a remote is configured; and
+//!    `--no-replace-objects rev-list`, with `GIT_GRAFT_FILE` set to `/dev/null` and Git's
+//!    advice on grafts off, fed the stash hashes and `HEAD`'s byte for byte, with
+//!    `--not --remotes` only where a remote is configured, so that it walks the history as
+//!    stored, a replace ref and a grafts file set aside. A failing run, an unreadable
+//!    state check, or a malformed stash hash line is a private repository that cannot be
+//!    read, and refuses; a run killed by a signal ends the command with 128 plus its
+//!    number. Nothing has changed.
 //! 3. The hidden paths: `.gitdupe` and the private listing. Under `--force` a listing that
 //!    fails other than by a signal leaves them to the keeper's `remove`, from `.gitdupe` on
 //!    disk and the region; without it, it refuses as step 2 does.
@@ -30,12 +36,12 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::step;
 use crate::keeper::{self, Answered, Failed, NotDeleted, RegionKept};
 use crate::runner::locate::Workspace;
-use crate::runner::{End, Run};
+use crate::runner::{Against, End, Run};
 
 /// Why `detach` left the workspace attached.
 pub enum NotDetached {
@@ -44,18 +50,47 @@ pub enum NotDetached {
     RegionBeyondALink(PathBuf),
     /// Git's status of the private repository reports a change not committed.
     Uncommitted,
+    /// A stopped private rebase holds an unapplied autostash (`rebase-merge/autostash` or
+    /// `rebase-apply/autostash` beside `rebase-apply/rebasing`).
+    PendingRebaseAutostash,
+    /// A paused private merge or squash holds an unapplied autostash (`MERGE_AUTOSTASH`),
+    /// with `merge_standing` true while `MERGE_HEAD` stands on disk.
+    PendingMergeAutostash { merge_standing: bool },
     /// A commit on a private branch, tag, or stash entry, or the commit `HEAD` names, is on
     /// no remote-tracking branch in the history as stored; with no remote configured, a
     /// commit at all.
     Unpushed { remote_configured: bool },
-    /// A run that decides, or the private listing, failed: the private repository cannot
-    /// be read. Git's message, where it gave one, is already on standard error.
+    /// A run that decides, or the private listing, failed or gave an unreadable answer:
+    /// the private repository cannot be read. Git's message, where it gave one, is already
+    /// on standard error.
     Unreadable(Failed),
+    /// An `lstat` state check failed unexpectedly or found a non-regular entry where a
+    /// sequencer or pseudoref file was expected.
+    UnreadablePath(PathBuf, String),
     /// A run was killed by a signal, or the public listing fits on no command line, and the
     /// command ends as that says. Nothing has changed.
     Stopped(Failed),
     /// The region could not be deleted, and stands as it was.
     NotDeleted(NotDeleted),
+}
+
+/// Outcome of checking whether `MERGE_AUTOSTASH` stands in a private repository (`Holds/G3`,
+/// `Holds/G19`, S12): one home shared by `detach` and passthrough `advice`.
+pub enum MergeAutostash {
+    /// Regular file `<private>/MERGE_AUTOSTASH` by `lstat`, or `git show-ref --verify -q
+    /// MERGE_AUTOSTASH` exited 0 (for `reftable` storage).
+    Present,
+    /// Absent on disk and `show-ref` exited 1.
+    Absent,
+    /// Unexpected `lstat` failure, non-regular entry at `MERGE_AUTOSTASH`, or failing
+    /// `show-ref` run.
+    Failed(AutostashProbeError),
+}
+
+/// Why an autostash state check could not determine presence or absence.
+pub enum AutostashProbeError {
+    Git(Failed),
+    Path(PathBuf, String),
 }
 
 /// A workspace whose region is deleted and whose private repository still stands.
@@ -145,9 +180,32 @@ fn decide(workspace: &Workspace) -> Result<(), NotDetached> {
     if !step(status, &[0]).map_err(unreadable)?.stdout.is_empty() {
         return Err(NotDetached::Uncommitted);
     }
-    let mut commits = step(run(&["stash", "list", "--format=%H"]), &[0])
-        .map_err(unreadable)?
-        .stdout;
+    if rebase_autostash_stands(&private).map_err(probe_error)? {
+        return Err(NotDetached::PendingRebaseAutostash);
+    }
+    match merge_autostash(Against::Private {
+        git_directory: &private,
+        root,
+    }) {
+        MergeAutostash::Present => {
+            let merge_standing = merge_head_stands(&private).unwrap_or(false);
+            return Err(NotDetached::PendingMergeAutostash { merge_standing });
+        }
+        MergeAutostash::Absent => {}
+        MergeAutostash::Failed(err) => return Err(probe_error(err)),
+    }
+    // Force UTF-8 so `i18n.logOutputEncoding` (e.g. UTF-16LE) cannot inject NULs into the
+    // hash stream fed to `rev-list --stdin`, and validate each hash line strictly (`Holds/G3`,
+    // R5, S12).
+    let mut commits = step(
+        run(&["stash", "list", "--encoding=UTF-8", "--format=%H"]),
+        &[0],
+    )
+    .map_err(unreadable)?
+    .stdout;
+    if !valid_stash_hashes(&commits) {
+        return Err(NotDetached::Unreadable(Failed::Unreadable));
+    }
     // `HEAD`'s commit is fed because, detached, it is on no branch or tag that `--branches`
     // and `--tags` reach; exit 1, with nothing printed, is an unborn `HEAD`, which names
     // no commit and adds nothing (S12).
@@ -196,58 +254,130 @@ fn unreadable(failed: Failed) -> NotDetached {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A directory of the test's own below the system's temporary one, removed after.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn leaving(private_directory: PathBuf, refused: Option<usize>) -> Leaving {
-        Leaving {
-            unlisted: None,
-            removed: Answered {
-                warnings: Vec::new(),
-                visible: 0,
-                refused,
-                killed: None,
-            },
-            private_directory,
-        }
-    }
-
-    #[test]
-    fn nothing_is_removed_while_what_public_git_sees_is_unknown() {
-        let scratch =
-            Scratch(std::env::temp_dir().join(format!("git-dupe-detach-{}", std::process::id())));
-        let private = scratch.0.join("dupe");
-        fs::create_dir_all(private.join("objects")).unwrap();
-        assert!(matches!(
-            leaving(private.clone(), Some(3)).remove(),
-            Err(NotRemoved::TooLong(3))
-        ));
-        assert!(private.join("objects").is_dir());
-        let mut killed = leaving(private.clone(), None);
-        killed.removed.killed = Some(Failed::Exited(End::Signal(15)));
-        assert!(matches!(
-            killed.remove(),
-            Err(NotRemoved::Killed(Failed::Exited(End::Signal(15))))
-        ));
-        assert!(private.join("objects").is_dir());
-
-        assert!(leaving(private.clone(), None).remove().is_ok());
-        assert!(!private.exists());
-        // A removal that fails names the path it was asked to remove.
-        match leaving(private.clone(), None).remove() {
-            Err(NotRemoved::Failed(path, _)) => assert_eq!(path, private),
-            _ => panic!("removing nothing succeeded"),
-        }
-        assert!(scratch.0.is_dir());
+fn probe_error(err: AutostashProbeError) -> NotDetached {
+    match err {
+        AutostashProbeError::Git(failed) => unreadable(failed),
+        AutostashProbeError::Path(path, cause) => NotDetached::UnreadablePath(path, cause),
     }
 }
+
+fn is_absent(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// Checks whether a stopped private rebase holds an unapplied `autostash` file (`Holds/G3`,
+/// S12): `rebase-merge/autostash` when `rebase-merge` is a directory, or
+/// `rebase-apply/autostash` when `rebase-apply` is a directory holding a regular file
+/// `rebasing`. Unexpected `lstat` failures or non-regular `autostash` entries return `Err`
+/// so `detach` without `--force` refuses as unreadable rather than authorizing removal.
+fn rebase_autostash_stands(private: &Path) -> Result<bool, AutostashProbeError> {
+    let rebase_merge = private.join("rebase-merge");
+    match fs::symlink_metadata(&rebase_merge) {
+        Ok(meta) if meta.is_dir() => {
+            if regular_file_or_absent(&rebase_merge.join("autostash"))? {
+                return Ok(true);
+            }
+        }
+        Ok(_) => {}
+        Err(err) if is_absent(&err) => {}
+        Err(err) => return Err(AutostashProbeError::Path(rebase_merge, err.to_string())),
+    }
+    let rebase_apply = private.join("rebase-apply");
+    match fs::symlink_metadata(&rebase_apply) {
+        Ok(meta) if meta.is_dir() => {
+            let rebasing = rebase_apply.join("rebasing");
+            match fs::symlink_metadata(&rebasing) {
+                Ok(meta) if meta.is_file() => {
+                    regular_file_or_absent(&rebase_apply.join("autostash"))
+                }
+                Ok(_) => Ok(false),
+                Err(err) if is_absent(&err) => Ok(false),
+                Err(err) => Err(AutostashProbeError::Path(rebasing, err.to_string())),
+            }
+        }
+        Ok(_) => Ok(false),
+        Err(err) if is_absent(&err) => Ok(false),
+        Err(err) => Err(AutostashProbeError::Path(rebase_apply, err.to_string())),
+    }
+}
+
+fn regular_file_or_absent(path: &Path) -> Result<bool, AutostashProbeError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(AutostashProbeError::Path(
+            path.to_path_buf(),
+            "not a regular file".into(),
+        )),
+        Err(err) if is_absent(&err) => Ok(false),
+        Err(err) => Err(AutostashProbeError::Path(
+            path.to_path_buf(),
+            err.to_string(),
+        )),
+    }
+}
+
+/// Whether `MERGE_AUTOSTASH` stands in the private repository `against` names (`Holds/G3`,
+/// `Holds/G19`, S12): checks `lstat` on `<private>/MERGE_AUTOSTASH` (a regular file) first
+/// so `files` ref storage needs no Git run when present (and Git 2.43.0 works where
+/// `show-ref` does not resolve root pseudorefs), then falls back to `git show-ref --verify
+/// -q MERGE_AUTOSTASH` when `lstat` finds nothing there (for Git 2.54+ `reftable` storage).
+pub fn merge_autostash(against: Against) -> MergeAutostash {
+    let Some(git_directory) = against.private_repository() else {
+        return MergeAutostash::Failed(AutostashProbeError::Git(Failed::Unreadable));
+    };
+    match regular_file_or_absent(&git_directory.join("MERGE_AUTOSTASH")) {
+        Ok(true) => return MergeAutostash::Present,
+        Err(err) => return MergeAutostash::Failed(err),
+        Ok(false) => {}
+    }
+    let mut run =
+        Run::against(against, ["show-ref", "--verify", "-q", "MERGE_AUTOSTASH"]).capture_output();
+    if let Against::Private { root, .. } = against {
+        run = run.from(root);
+    }
+    match run.start() {
+        Ok(finished) if finished.end == End::Code(0) => MergeAutostash::Present,
+        Ok(finished) if finished.end == End::Code(1) => MergeAutostash::Absent,
+        Ok(finished) => {
+            MergeAutostash::Failed(AutostashProbeError::Git(Failed::Exited(finished.end)))
+        }
+        Err(failure) => {
+            MergeAutostash::Failed(AutostashProbeError::Git(Failed::NotStarted(failure)))
+        }
+    }
+}
+
+/// Whether `<git_directory>/MERGE_HEAD` is a regular file by `lstat` (S12: Git writes
+/// `MERGE_HEAD` on disk under both `files` and `reftable` ref storage while a merge stands,
+/// and omits it under `--squash`).
+pub fn merge_head_stands(git_directory: &Path) -> Result<bool, io::Error> {
+    match fs::symlink_metadata(git_directory.join("MERGE_HEAD")) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(err) if is_absent(&err) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether `output` is the hash-line output of `git stash list --encoding=UTF-8 --format=%H`
+/// (`Holds/G3`, R5, S12): empty when no stash exists, or one or more LF-terminated lines
+/// each holding 40 (SHA-1) or 64 (SHA-256) lowercase ASCII hexadecimal digits.
+fn valid_stash_hashes(output: &[u8]) -> bool {
+    if output.is_empty() {
+        return true;
+    }
+    let Some(body) = output.strip_suffix(b"\n") else {
+        return false;
+    };
+    body.split(|&byte| byte == b'\n').all(|line| {
+        matches!(line.len(), 40 | 64)
+            && line
+                .iter()
+                .all(|&byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+#[cfg(test)]
+mod tests;

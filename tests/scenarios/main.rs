@@ -79,6 +79,7 @@ mod clone_project_paths;
 mod clone_refusals;
 mod clone_runs;
 mod detach;
+mod detach_autostash_and_encoding;
 mod detach_killed;
 mod detach_listing;
 mod detach_push_url_remote;

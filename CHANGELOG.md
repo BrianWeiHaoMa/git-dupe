@@ -23,6 +23,20 @@ Every change a user of git-dupe would notice, newest first, in the form of
 - `git dupe clean` now silences Git's `advice.sparseIndexExpanded` advice on the public
   `clean` run as well, so it no longer prints `git sparse-checkout reapply` (which deletes
   hidden files outside a sparse checkout) under `--sparse-index`.
+- `git dupe detach` now reads private stash hashes with `--encoding=UTF-8` and validates
+  each hash line, so `i18n.logOutputEncoding` (such as `UTF-16LE`) cannot truncate hashes
+  and let `detach` delete an unpushed stash, while user-facing `git dupe log` and `git
+  dupe stash list` keep the configured encoding.
+- `git dupe detach` without `--force` now refuses, exit 128, changing nothing, while a
+  stopped private rebase or a paused private merge or squash holds an unapplied autostash
+  (under both `files` and `reftable` reference storage), naming the commands that finish,
+  abort (while a merge or rebase stands), or quit it, and refusing as unreadable when the
+  autostash state cannot be read.
+- Passthrough hints now cover a paused merge with a pending autostash (`--no-commit` or
+  `--squash`), a completing `git dupe commit` whose reapplied autostash conflicts, and a
+  `git dupe checkout -m` or `git dupe switch -m` (including prefixes of `--merge`) that
+  detaches `HEAD` with carried conflicts (preferring conflict recovery and `git dupe
+  switch -c <new-branch-name>` once resolved over an immediate `git dupe switch -`).
 
 ## [0.7.0] - 2026-12-25
 

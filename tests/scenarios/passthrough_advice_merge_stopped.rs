@@ -172,11 +172,19 @@ fn the_one_question_follows_a_merge_that_did_not_exit_0() {
     under_each_release(|s| {
         let root = fixture(s);
         let unmerged: &[&str] = &["ls-files", "-u", "-z"];
+        let merge_autostash: &[&str] = &["show-ref", "--verify", "-q", "MERGE_AUTOSTASH"];
         let merge = ["merge", "--no-edit", "side"];
         asked_after(s, &root, &merge, End::Code(1), &[MERGE_HEAD]);
         asked_after(s, &root, &merge, End::Code(128), &[MERGE_HEAD]);
-        // Exit 0 asks only whether an autostash came back with conflicts.
-        asked_after(s, &root, &["merge", "--abort"], End::Code(0), &[unmerged]);
+        // Exit 0 asks whether an autostash conflicted (`ls-files -u -z`) and, when clean,
+        // whether `MERGE_AUTOSTASH` remains pending (`Holds/G19` entry 2).
+        asked_after(
+            s,
+            &root,
+            &["merge", "--abort"],
+            End::Code(0),
+            &[unmerged, merge_autostash],
+        );
         asked_after(s, &root, &["merge", "nosuch"], End::Code(1), &[MERGE_HEAD]);
     });
 }

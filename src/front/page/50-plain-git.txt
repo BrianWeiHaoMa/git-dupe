@@ -46,7 +46,8 @@ status are unchanged:
 
   a rebase or am that ends with one stopped
   a pull whose rebase stops, or that fails while a rebase stands
-  a merge, rebase, or pull whose autostash comes back with conflicts
+  a merge, rebase, pull, or completing commit whose autostash conflicts
+  a merge paused with a pending autostash (--no-commit or --squash)
   a merge, or a pull, that fails and leaves a merge in progress
   a cherry-pick or revert without -n that fails, leaving one stopped
   a commit, cherry-pick, revert, merge, or pull refused over conflicts
@@ -105,16 +106,26 @@ A merge that stops at its conflicts, and a second merge or a pull that Git
 refuses while it stands, get the hint that names git dupe add <path>, git dupe
 merge --continue, and git dupe merge --abort, where Git's own message says only
 to fix the conflicts and commit; for a pull it comes in place of any other
-except a stopped rebase. A commit, cherry-pick, revert, merge, or pull that
-exits 128 while unmerged entries stand in the private index, and no stopped
-rebase or in-progress merge, cherry-pick, or revert hint decides first, gets a
-hint naming git dupe add <path> and git dupe rm <path> for an ordinary
-filename, and git --literal-pathspecs dupe git add -- <path> or git
---literal-pathspecs dupe rm -- <path> for a name starting with - or : or
-holding pathspec metacharacters. A merge Git refuses before starting, over a
-local change or a commit it cannot find, leaves none in progress and gets none.
-A checkout -m given paths re-creates their conflicts and switches no branch: it
-gets no hint.
+except a stopped rebase. A merge paused by --no-commit or --squash with a
+pending autostash (exiting 0 with nothing unmerged) gets a hint naming git dupe
+commit (with staged changes or --allow-empty), git dupe merge --abort while a
+merge stands, and git dupe merge --quit, cautioning that plain git stash pop
+acts on the project's repository. When a completing git dupe commit reapplies
+that autostash with conflicts (exiting 0 leaving unmerged entries), it gets the
+same autostash conflict hint as merge, rebase, and pull. A commit, cherry-pick,
+revert, merge, or pull that exits 128 while unmerged entries stand in the
+private index, and no stopped rebase or in-progress merge, cherry-pick, or
+revert hint decides first, gets a hint naming git dupe add <path> and git dupe
+rm <path> for an ordinary filename, and git --literal-pathspecs dupe git add --
+<path> or git --literal-pathspecs dupe rm -- <path> for a name starting with -
+or : or holding pathspec metacharacters. A merge Git refuses before starting,
+over a local change or a commit it cannot find, leaves none in progress and
+gets none. A checkout -m or switch -m (including prefixes of --merge) that
+moves HEAD with carried conflicts gets the conflict recovery hint ahead of the
+detached-HEAD hint; when HEAD is detached it notes detachment and names git
+dupe switch -c <new-branch-name> once conflicts are resolved rather than an
+immediate git dupe switch -. A checkout -m given paths re-creates their
+conflicts and switches no branch: it gets no hint.
 
 One hint answers no message of Git's: after a git dupe mv that moves a
 directory .gitdupe lists to a place nothing hides, it names git dupe hide of

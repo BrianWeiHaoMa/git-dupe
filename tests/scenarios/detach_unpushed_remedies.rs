@@ -11,9 +11,10 @@ use crate::harness::{
     run_traced, under_each_release, write,
 };
 
-const EXPECTED_REFUSAL_RUNS: [&[u8]; 6] = [
+const EXPECTED_REFUSAL_RUNS: [&[u8]; 7] = [
     b"rev-parse",
     b"status",
+    b"show-ref",
     b"stash",
     b"rev-parse",
     b"config",

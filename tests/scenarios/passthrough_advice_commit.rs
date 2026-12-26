@@ -13,8 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{
-    End, Output, STOPPED_REBASE_HINT as REBASE, Scenario, asked_after, hinted, private_add,
-    private_alias, private_commit, text, under_each_release, unhinted, write, write_executable,
+    End, Output, STOPPED_REBASE_HINT as REBASE, Scenario, asked_after, asked_around, hinted,
+    private_add, private_alias, private_commit, text, under_each_release, unhinted, write,
+    write_executable,
 };
 
 const EMPTY_AMEND: [&[u8]; 2] = [
@@ -32,6 +33,10 @@ const CHERRY_PICK: [&[u8]; 5] = [
 
 /// The question of a stopped cherry-pick.
 const PICK: &[&str] = &["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"];
+
+/// Asked before `commit` only when `MERGE_HEAD`, `MERGE_MSG`, or `SQUASH_MSG` stands on
+/// disk and `MERGE_AUTOSTASH` is absent on disk (`Holds/G19` entry 2).
+const MERGE_AUTOSTASH: &[&str] = &["show-ref", "--verify", "-q", "MERGE_AUTOSTASH"];
 
 /// An attached workspace whose private `main`, checked out and tagged `start`, holds three
 /// commits of `notes.txt`, reading `one`, `two`, and `three`, `.gitdupe` committed in the
@@ -218,15 +223,30 @@ fn a_commit_ends_with_the_hint_of_a_stopped_cherry_pick_alone() {
         assert_eq!(empty.end, End::Code(1), "{empty:?}");
         let picked = hinted(s, &root, &["commit", "-m", "picked"], &CHERRY_PICK);
         assert_eq!(picked.end, End::Code(1), "{picked:?}");
-        // One question where a cherry-pick stands.
-        asked_after(s, &root, &["commit", "-m", "picked"], End::Code(1), &[PICK]);
+        // One pre-run `MERGE_AUTOSTASH` check because `cherry-pick` wrote `MERGE_MSG`, and
+        // one post-run question where a cherry-pick stands (`Holds/G19`).
+        asked_around(
+            s,
+            &root,
+            &["commit", "-m", "picked"],
+            End::Code(1),
+            &[MERGE_AUTOSTASH],
+            &[PICK],
+        );
         // Git refuses an amend while an empty pick stands, exit 128: no unmerged entries
-        // exist, so no hint follows and only `ls-files -u -z` is asked.
+        // exist, so no hint follows and only `ls-files -u -z` is asked after the run.
         let unmerged: &[&str] = &["ls-files", "-u", "-z"];
         let amend = ["commit", "--amend", "--no-edit"];
         let refused = unhinted(s, &root, &amend);
         assert_eq!(refused.end, End::Code(128), "{refused:?}");
-        asked_after(s, &root, &amend, End::Code(128), &[unmerged]);
+        asked_around(
+            s,
+            &root,
+            &amend,
+            End::Code(128),
+            &[MERGE_AUTOSTASH],
+            &[unmerged],
+        );
         s.private(&root).git(["cherry-pick", "--abort"]).succeeds();
 
         // A revert resolved to what `HEAD` holds is empty: a commit refuses while it stands.
@@ -242,14 +262,28 @@ fn a_commit_ends_with_the_hint_of_a_stopped_cherry_pick_alone() {
             &[b"'git dupe add <path>'", b"'git dupe rm <path>'"],
         );
         assert_eq!(refused.end, End::Code(128), "{refused:?}");
-        asked_after(s, &root, &unresolved, End::Code(128), &[unmerged]);
+        asked_around(
+            s,
+            &root,
+            &unresolved,
+            End::Code(128),
+            &[MERGE_AUTOSTASH],
+            &[unmerged],
+        );
         write(&root, "notes.txt", b"three\n");
         private_add(s, &root, "notes.txt");
         // Resolved, the commit exits 1 while the revert stands: Git's advice names only the
         // revert's own commands, so no hint follows, and only the cherry-pick is asked.
         let refused = unhinted(s, &root, &["commit", "-m", "x"]);
         assert_eq!(refused.end, End::Code(1), "{refused:?}");
-        asked_after(s, &root, &["commit", "-m", "x"], End::Code(1), &[PICK]);
+        asked_around(
+            s,
+            &root,
+            &["commit", "-m", "x"],
+            End::Code(1),
+            &[MERGE_AUTOSTASH],
+            &[PICK],
+        );
         let skipped = unhinted(s, &root, &["revert", "--skip"]);
         assert_eq!(skipped.end, End::Code(0), "{skipped:?}");
 
@@ -298,8 +332,16 @@ fn a_commit_during_a_rebase_stopped_at_a_pick_that_became_empty_ends_with_the_re
         assert_eq!(picking.end, End::Code(0), "{picking:?}");
         let refused = hinted(s, &root, &["commit", "-m", "x"], &REBASE);
         assert_eq!(refused.end, End::Code(1), "{refused:?}");
-        // The rebase's directory is read by `lstat`: one question, as for a cherry-pick.
-        asked_after(s, &root, &["commit", "-m", "x"], End::Code(1), &[PICK]);
+        // The rebase's directory is read by `lstat`; `MERGE_MSG` stood on disk, so
+        // `MERGE_AUTOSTASH` was checked before the run and `CHERRY_PICK_HEAD` after.
+        asked_around(
+            s,
+            &root,
+            &["commit", "-m", "x"],
+            End::Code(1),
+            &[MERGE_AUTOSTASH],
+            &[PICK],
+        );
         // A cherry-pick run there is no stopped cherry-pick: no hint, the same question.
         let continued = unhinted(s, &root, &["cherry-pick", "--continue"]);
         assert_ne!(continued.end, End::Code(0), "{continued:?}");
@@ -327,7 +369,14 @@ fn a_commit_during_a_rebase_stopped_at_a_pick_that_became_empty_ends_with_the_re
         assert_eq!(empty.end, End::Code(1), "{empty:?}");
         let beside = hinted(s, &root, &["commit", "-m", "x"], &CHERRY_PICK);
         assert_eq!(beside.end, End::Code(1), "{beside:?}");
-        asked_after(s, &root, &["commit", "-m", "x"], End::Code(1), &[PICK]);
+        asked_around(
+            s,
+            &root,
+            &["commit", "-m", "x"],
+            End::Code(1),
+            &[MERGE_AUTOSTASH],
+            &[PICK],
+        );
         // The line's `--abort` ends the pick, and the `am` stands still.
         s.git(["dupe", "cherry-pick", "--abort"])
             .from(&root)

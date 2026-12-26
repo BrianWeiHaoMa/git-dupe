@@ -528,6 +528,7 @@ fn git_run_sequences_do_not_follow_private_file_counts() {
                     vec![
                         "rev-parse",
                         "status",
+                        "show-ref",
                         "stash",
                         "rev-parse",
                         "config",

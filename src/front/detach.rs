@@ -124,6 +124,10 @@ fn refuse(not_detached: NotDetached) -> Outcome {
             which detaching would lose; commit them, or run 'git dupe detach --force' to \
             remove them with it"
             .to_vec(),
+        NotDetached::PendingRebaseAutostash => pending_rebase_autostash_line().to_vec(),
+        NotDetached::PendingMergeAutostash { merge_standing } => {
+            pending_merge_autostash_line(merge_standing).to_vec()
+        }
         NotDetached::Unpushed { remote_configured } => unpushed_line(remote_configured).to_vec(),
         NotDetached::Unreadable(failed) => [
             b"the private repository cannot be read (",
@@ -132,10 +136,41 @@ fn refuse(not_detached: NotDetached) -> Outcome {
               'git dupe detach --force' to remove it",
         ]
         .concat(),
+        NotDetached::UnreadablePath(path, cause) => [
+            b"the private repository cannot be read (",
+            bytes::of(path.as_os_str()),
+            b": ",
+            cause.as_bytes(),
+            b"); fix or remove that entry, or run 'git dupe detach --force' to remove the \
+              private repository",
+        ]
+        .concat(),
         NotDetached::Stopped(failed) => return outcome::failed(failed),
         NotDetached::NotDeleted(not_deleted) => region_stands(not_deleted),
     };
     outcome::refuse(&line)
+}
+
+/// The refusal while a stopped private rebase holds an unapplied autostash (G3).
+fn pending_rebase_autostash_line() -> &'static [u8] {
+    b"the private repository has an unapplied rebase autostash, which detaching would \
+      lose; finish or end the rebase with 'git dupe rebase --continue', \
+      'git dupe rebase --abort', or 'git dupe rebase --quit', or run \
+      'git dupe detach --force' to remove it with the private repository"
+}
+
+/// The refusal while a paused private merge or squash holds an unapplied autostash (G3).
+fn pending_merge_autostash_line(merge_standing: bool) -> &'static [u8] {
+    if merge_standing {
+        b"the private repository has an unapplied merge autostash, which detaching would \
+          lose; finish, abort, or quit the merge with 'git dupe commit', \
+          'git dupe merge --abort', or 'git dupe merge --quit', or run \
+          'git dupe detach --force' to remove it with the private repository"
+    } else {
+        b"the private repository has an unapplied merge autostash, which detaching would \
+          lose; save it as a stash entry with 'git dupe merge --quit', or run \
+          'git dupe detach --force' to remove it with the private repository"
+    }
 }
 
 /// The refusal while private commits exist on no remote-tracking branch (G3).
@@ -296,6 +331,67 @@ mod tests {
                 String::from_utf8_lossy(no_remote)
             );
         }
+    }
+
+    #[test]
+    fn pending_autostash_refusals_name_the_operations_that_clear_them() {
+        let rebase = pending_rebase_autostash_line();
+        assert!(!rebase.contains(&b'\n'));
+        for part in [
+            &b"unapplied rebase autostash"[..],
+            b"'git dupe rebase --continue'",
+            b"'git dupe rebase --abort'",
+            b"'git dupe rebase --quit'",
+            b"'git dupe detach --force'",
+        ] {
+            assert!(
+                rebase.windows(part.len()).any(|window| window == part),
+                "missing {}: {}",
+                String::from_utf8_lossy(part),
+                String::from_utf8_lossy(rebase)
+            );
+        }
+        let merge_with_head = pending_merge_autostash_line(true);
+        assert!(!merge_with_head.contains(&b'\n'));
+        for part in [
+            &b"unapplied merge autostash"[..],
+            b"'git dupe commit'",
+            b"'git dupe merge --abort'",
+            b"'git dupe merge --quit'",
+            b"'git dupe detach --force'",
+        ] {
+            assert!(
+                merge_with_head
+                    .windows(part.len())
+                    .any(|window| window == part),
+                "missing {}: {}",
+                String::from_utf8_lossy(part),
+                String::from_utf8_lossy(merge_with_head)
+            );
+        }
+        let merge_without_head = pending_merge_autostash_line(false);
+        assert!(!merge_without_head.contains(&b'\n'));
+        for part in [
+            &b"unapplied merge autostash"[..],
+            b"'git dupe merge --quit'",
+            b"'git dupe detach --force'",
+        ] {
+            assert!(
+                merge_without_head
+                    .windows(part.len())
+                    .any(|window| window == part),
+                "missing {}: {}",
+                String::from_utf8_lossy(part),
+                String::from_utf8_lossy(merge_without_head)
+            );
+        }
+        assert!(
+            !merge_without_head
+                .windows(b"'git dupe merge --abort'".len())
+                .any(|window| window == b"'git dupe merge --abort'"),
+            "offered merge --abort with no MERGE_HEAD: {}",
+            String::from_utf8_lossy(merge_without_head)
+        );
     }
 
     #[test]

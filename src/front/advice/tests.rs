@@ -127,19 +127,21 @@ fn the_words_admit_or_keep_away_each_family() {
         assert_eq!(word_of(typed), None, "{typed:?}");
     }
     // `--allow-empty` keeps `EMPTY_AMEND` away and `-n`/`--no-commit` keeps `CHERRY_PICK`
-    // and `REVERT` away, while each still admits `RefusedUnmerged` on exit 128.
-    for (typed, excluded) in [
-        (&["commit", "--amend", "--allow-empty"][..], EMPTY_AMEND),
-        (&["cherry-pick", "-n", "x"], CHERRY_PICK),
-        (&["cherry-pick", "--no-commit", "x"], CHERRY_PICK),
-        (&["cherry-pick", "-xn", "x"], CHERRY_PICK),
-        (&["revert", "-n", "x"], REVERT),
-        (&["revert", "--no-commit", "x"], REVERT),
-        (&["revert", "x", "--no-commit", "--", "y"], REVERT),
-        (&["revert", "-sn", "x"], REVERT),
+    // and `REVERT` away, while each still admits `RefusedUnmerged` on exit 128 (`commit`
+    // also admits `CommitAutostash`, gated before the run by `MERGE_HEAD`/`MERGE_MSG`/
+    // `SQUASH_MSG` + `MERGE_AUTOSTASH`).
+    for (typed, excluded, expected_len) in [
+        (&["commit", "--amend", "--allow-empty"][..], EMPTY_AMEND, 2),
+        (&["cherry-pick", "-n", "x"], CHERRY_PICK, 1),
+        (&["cherry-pick", "--no-commit", "x"], CHERRY_PICK, 1),
+        (&["cherry-pick", "-xn", "x"], CHERRY_PICK, 1),
+        (&["revert", "-n", "x"], REVERT, 1),
+        (&["revert", "--no-commit", "x"], REVERT, 1),
+        (&["revert", "x", "--no-commit", "--", "y"], REVERT, 1),
+        (&["revert", "-sn", "x"], REVERT, 1),
     ] {
         let families = admitted(&words(typed));
-        assert_eq!(families.len(), 1, "{typed:?}");
+        assert_eq!(families.len(), expected_len, "{typed:?}");
         assert!(
             !families.iter().any(|family| family.line == excluded),
             "{typed:?}"
@@ -288,10 +290,14 @@ fn head_is_asked_about_before_the_run_only_where_the_words_admit_an_entry_readin
         (None, false),
     ] {
         let mut asked = Vec::new();
-        let then = before_asking(&typed, |commit| {
-            asked.push(commit);
-            before.clone()
-        });
+        let then = before_asking(
+            &typed,
+            |c| {
+                asked.push(c);
+                before.clone()
+            },
+            || false,
+        );
         assert_eq!(!then.families.is_empty(), admitted, "{before:?}");
         assert_eq!(asked, [false]);
     }
@@ -303,10 +309,14 @@ fn head_is_asked_about_before_the_run_only_where_the_words_admit_an_entry_readin
     ] {
         for before in [on_main(true), detached(true)] {
             let mut asked = Vec::new();
-            let then = before_asking(&words(typed), |commit| {
-                asked.push(commit);
-                before.clone()
-            });
+            let then = before_asking(
+                &words(typed),
+                |c| {
+                    asked.push(c);
+                    before.clone()
+                },
+                || false,
+            );
             assert_eq!(asked, [true], "{typed:?}");
             assert!(
                 then.families
@@ -316,7 +326,7 @@ fn head_is_asked_about_before_the_run_only_where_the_words_admit_an_entry_readin
             );
             assert_eq!(then.standing, before, "{typed:?}");
         }
-        let then = before_asking(&words(typed), |_| None);
+        let then = before_asking(&words(typed), |_| None, || false);
         assert!(then.families.is_empty(), "{typed:?}");
     }
     // Words that keep the hint away, and every other family, put no question first.
@@ -329,7 +339,11 @@ fn head_is_asked_about_before_the_run_only_where_the_words_admit_an_entry_readin
         (&["branch", "-d", "side"], true),
         (&["merge", "side"], true),
     ] {
-        let then = before_asking(&words(typed), |_| panic!("asked where HEAD stands"));
+        let then = before_asking(
+            &words(typed),
+            |_| panic!("asked where HEAD stands"),
+            || false,
+        );
         assert_eq!(!then.families.is_empty(), admitted, "{typed:?}");
         assert_eq!(then.standing, None, "{typed:?}");
     }
@@ -484,17 +498,30 @@ fn a_rebase_is_asked_about_its_autostash_only_where_it_exited_0_and_left_no_stop
 #[test]
 fn a_merge_is_asked_about_its_autostash_only_after_exit_0() {
     let merge = &["merge", "--no-edit", "side"][..];
-    for (answer, line) in [
-        (Answer::Yes, Some(AUTOSTASH)),
-        (Answer::No, None),
-        (Answer::Unanswered, None),
-    ] {
-        assert_eq!(
-            decision(merge, &End::Code(0), &[(Question::Unmerged, answer)]),
-            (line, vec![Question::Unmerged]),
-            "{answer:?}"
-        );
-    }
+    assert_eq!(
+        decision(merge, &End::Code(0), &[(Question::Unmerged, Answer::Yes)]),
+        (Some(AUTOSTASH), vec![Question::Unmerged]),
+    );
+    assert_eq!(
+        decision(
+            merge,
+            &End::Code(0),
+            &[(Question::Unmerged, Answer::Unanswered)]
+        ),
+        (None, vec![Question::Unmerged]),
+    );
+    // When `ls-files -u -z` is empty, `merge` then asks whether `MERGE_AUTOSTASH` stands.
+    assert_eq!(
+        decision(
+            merge,
+            &End::Code(0),
+            &[
+                (Question::Unmerged, Answer::No),
+                (Question::MergeAutostash, Answer::No)
+            ]
+        ),
+        (None, vec![Question::Unmerged, Question::MergeAutostash]),
+    );
     // A merge that did not exit 0 is asked about a merge in progress instead, and on exit
     // 128 with no merge standing also about unmerged entries.
     let merging = Question::Verifies("MERGE_HEAD");
@@ -589,7 +616,8 @@ fn a_merge_that_did_not_exit_0_and_left_one_in_progress_gets_its_line() {
             assert_eq!(decision(typed, &end, &failed).0, None, "{typed:?} {end:?}");
         }
     }
-    // A help request admits nothing, and exit 0 asks only about an autostash.
+    // A help request admits nothing, and exit 0 asks about unmerged entries then pending
+    // `MERGE_AUTOSTASH`.
     assert_eq!(
         decision(&["merge", "-h"], &End::Code(129), &[]),
         (None, vec![])
@@ -597,17 +625,22 @@ fn a_merge_that_did_not_exit_0_and_left_one_in_progress_gets_its_line() {
     let (_, asked) = decision(
         &["merge", "side"],
         &End::Code(0),
-        &[(Question::Unmerged, Answer::No)],
+        &[
+            (Question::Unmerged, Answer::No),
+            (Question::MergeAutostash, Answer::No),
+        ],
     );
-    assert_eq!(asked, [Question::Unmerged]);
+    assert_eq!(asked, [Question::Unmerged, Question::MergeAutostash]);
 }
 
 #[test]
 fn a_commit_is_decided_by_its_amend_and_then_by_a_stopped_pick_and_the_stop_beside_it() {
     let pick = Question::Verifies("CHERRY_PICK_HEAD");
     let rebase = Question::Stopped(A_REBASE_STOPPED);
-    // `--amend` is read in every prefix Git reads as it, `--allow-empty` exactly, each
-    // before the first `--`.
+    let ordinary = |typed: &[&str], end: &End| {
+        let then = before_asking(&words(typed), |_| panic!("read HEAD"), || false);
+        decided(&then.families, end, unasked)
+    };
     for typed in [
         &["commit", "--amend"][..],
         &["commit", "--amend", "--no-edit"],
@@ -623,11 +656,7 @@ fn a_commit_is_decided_by_its_amend_and_then_by_a_stopped_pick_and_the_stop_besi
             "{typed:?}"
         );
         for end in [End::Code(0), End::Signal(9)] {
-            assert_eq!(
-                decision(typed, &end, &[]),
-                (None, vec![]),
-                "{typed:?} {end:?}"
-            );
+            assert_eq!(ordinary(typed, &end), None, "{typed:?} {end:?}");
         }
         assert_eq!(
             decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::No)]),
@@ -701,7 +730,7 @@ fn a_commit_is_decided_by_its_amend_and_then_by_a_stopped_pick_and_the_stop_besi
     }
     let typed = &["commit", "-m", "x"][..];
     for end in [End::Code(0), End::Signal(1), End::Signal(9)] {
-        assert_eq!(decision(typed, &end, &[]), (None, vec![]), "{end:?}");
+        assert_eq!(ordinary(typed, &end), None, "{end:?}");
     }
     assert_eq!(
         decision(typed, &End::Code(128), &[(Question::Unmerged, Answer::Yes)]),
@@ -744,7 +773,7 @@ fn a_detached_head_follows_a_run_that_exited_0_and_symbolic_ref_answering_1() {
 
 #[test]
 fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
-    let named: [(&[u8], &[&str]); 11] = [
+    let named: [(&[u8], &[&str]); 12] = [
         (
             MERGE,
             &[
@@ -752,6 +781,16 @@ fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
                 "'git dupe merge --continue'",
                 "'git dupe merge --abort'",
                 "plain 'git add'",
+            ],
+        ),
+        (
+            MERGE_AUTOSTASH_PENDING,
+            &[
+                "'git dupe commit'",
+                "--allow-empty",
+                "'git dupe merge --abort'",
+                "'git dupe merge --quit'",
+                "plain 'git stash pop'",
             ],
         ),
         (
@@ -854,11 +893,11 @@ fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
 }
 
 #[test]
-fn a_word_git_reads_as_merge_admits_the_entry_of_its_command_after_the_detached_one() {
+fn a_word_git_reads_as_merge_admits_the_entry_of_its_command_ahead_of_the_detached_one() {
     let unmerged = [
-        (Question::OnABranch, Answer::Yes),
         (Question::Moved, Answer::Yes),
         (Question::Unmerged, Answer::Yes),
+        (Question::OnABranch, Answer::Yes),
     ];
     for typed in [
         &["switch", "-m", "side"][..],
@@ -870,26 +909,35 @@ fn a_word_git_reads_as_merge_admits_the_entry_of_its_command_after_the_detached_
     ] {
         let (line, asked) = decision(typed, &End::Code(0), &unmerged);
         assert_eq!(line, Some(MERGED_CHANGES), "{typed:?}");
-        assert_eq!(asked.last(), Some(&Question::Unmerged), "{typed:?}");
+        assert_eq!(
+            asked,
+            [Question::Moved, Question::Unmerged, Question::OnABranch],
+            "{typed:?}"
+        );
         // Refused: nothing is asked of the index.
         assert_eq!(decision(typed, &End::Code(1), &unmerged).0, None);
         let clean = [
-            (Question::OnABranch, Answer::Yes),
             (Question::Moved, Answer::Yes),
             (Question::Unmerged, Answer::No),
+            (Question::OnABranch, Answer::Yes),
         ];
         assert_eq!(decision(typed, &End::Code(0), &clean).0, None, "{typed:?}");
-        // `HEAD` where it stood: paths checked out, no branch left, and the index not asked.
+        // `HEAD` where it stood: movement is asked first, and the index is not asked.
         let stayed = [
-            (Question::OnABranch, Answer::Yes),
             (Question::Moved, Answer::No),
+            (Question::OnABranch, Answer::Yes),
         ];
         let (line, asked) = decision(typed, &End::Code(0), &stayed);
         assert_eq!(line, None, "{typed:?}");
-        assert_eq!(asked.last(), Some(&Question::Moved), "{typed:?}");
+        assert_eq!(
+            asked.first(),
+            Some(&Question::Moved),
+            "{typed:?}: {asked:?}"
+        );
+        assert!(!asked.contains(&Question::Unmerged), "{typed:?}: {asked:?}");
         let unanswered = [
-            (Question::OnABranch, Answer::Yes),
             (Question::Moved, Answer::Unanswered),
+            (Question::OnABranch, Answer::Yes),
         ];
         assert_eq!(decision(typed, &End::Code(0), &unanswered).0, None);
     }
@@ -897,9 +945,9 @@ fn a_word_git_reads_as_merge_admits_the_entry_of_its_command_after_the_detached_
         &["switch", "side"][..],
         &["switch", "--", "-m"],
         &["switch", "--merge=x"],
-        &["switch", "--me"],
+        &["switch", "--merged", "side"],
         &["switch", "-m", "side", "-h"],
-        &["checkout", "--mer"],
+        &["checkout", "--", "--merge"],
     ] {
         let admitted = admitted(&words(typed));
         assert!(
@@ -907,8 +955,11 @@ fn a_word_git_reads_as_merge_admits_the_entry_of_its_command_after_the_detached_
             "{typed:?}"
         );
     }
-    // A detached `HEAD` decides first, in the table's order.
-    let left = [(Question::OnABranch, Answer::No)];
+    let left = [
+        (Question::Moved, Answer::Yes),
+        (Question::Unmerged, Answer::No),
+        (Question::OnABranch, Answer::No),
+    ];
     let (line, _) = decision(&["switch", "-m", "v1"], &End::Code(0), &left);
     assert_eq!(line, Some(DETACHED));
 }

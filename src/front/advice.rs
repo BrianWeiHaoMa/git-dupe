@@ -1,13 +1,16 @@
 //! The hint after a word passed through whose outcome Git's advice names a plain `git`
-//! command for (`Holds/G19`, G25): `rebase` and `am` stopped, `rebase` and `merge` whose
-//! autostash came back with conflicts, a `merge` that left a merge in progress,
-//! `cherry-pick` and `revert` stopped, `commit --amend` refusing and `commit` refusing
-//! while a cherry-pick or a rebase's pick stands, `merge`, `cherry-pick`, `revert`, and
-//! `commit` refused (exit 128) while unmerged entries stand in the private index, `checkout`
-//! and `switch` leaving a branch for a detached `HEAD` or, given `-m`, going to another
-//! branch with conflicts, and `branch -d` refusing. Copied under `git dupe`, Git's command would act on the project's
-//! repository; the hint names the `git dupe` form. The hint after a `mv` of a directory
-//! `.gitdupe` lists, which answers no advice of Git's, is `rename`'s.
+//! command for (`Holds/G19`, G25): `rebase` and `am` stopped, `rebase`, `merge`, and a
+//! completing `commit` whose autostash came back with conflicts, a `merge` paused with a
+//! pending autostash, a `merge` that left a merge in progress, `cherry-pick` and `revert`
+//! stopped, `commit --amend` refusing and `commit` refusing while a cherry-pick or a
+//! rebase's pick stands, `merge`, `cherry-pick`, `revert`, and `commit` refused (exit 128)
+//! while unmerged entries stand in the private index, `checkout` and `switch` given `-m`
+//! (or a prefix of `--merge`) moving `HEAD` with carried conflicts (tested ahead of
+//! detached `HEAD`, noting detachment when `HEAD` is detached instead of offering
+//! `switch -`) or leaving a branch for a detached `HEAD`, and `branch -d` refusing. Copied
+//! under `git dupe`, Git's command would act on the project's repository; the hint names
+//! the `git dupe` form. The hint after a `mv` of a directory `.gitdupe` lists, which
+//! answers no advice of Git's, is `rename`'s.
 //!
 //! What the code below cannot show:
 //!
@@ -100,6 +103,7 @@ use std::path::Path;
 
 use super::lines::{self, Level};
 use super::outcome::{self, Outcome};
+use crate::attachment::{self, MergeAutostash};
 use crate::runner::{Against, End, Run};
 
 // `--skip` is described by the commit it leaves out: at an `edit`, `break`, or reword
@@ -157,6 +161,22 @@ pub(super) const AUTOSTASH: &[u8] = b"the private changes Git stashed before mer
     conflicts and all, and 'git dupe stash pop' applies the entry again later; plain \
     'git add', 'git stash', and 'git reset' act on the project's repository";
 
+/// The line after a `merge --no-commit --autostash` that exited 0 with nothing unmerged
+/// while `MERGE_AUTOSTASH` and `MERGE_HEAD` stand (`Holds/G19` entry 2, S12).
+const MERGE_AUTOSTASH_PENDING: &[u8] = b"the private changes Git stashed before merging \
+    remain pending until the merge finishes or quits: 'git dupe commit' (with staged \
+    changes, or --allow-empty) finishes it and reapplies them, 'git dupe merge --abort' \
+    gives up the merge and reapplies them, and 'git dupe merge --quit' saves them as a \
+    stash entry; plain 'git stash pop' acts on the project's repository";
+
+/// The line after a `merge --squash --autostash` that exited 0 with nothing unmerged while
+/// `MERGE_AUTOSTASH` stands without `MERGE_HEAD` (`Holds/G19` entry 2, S12): omits
+/// `merge --abort`, which fails without `MERGE_HEAD`.
+const SQUASH_AUTOSTASH_PENDING: &[u8] = b"the private changes Git stashed before merging \
+    remain pending until the merge finishes or quits: 'git dupe commit' (with staged \
+    changes, or --allow-empty) finishes it and reapplies them, and 'git dupe merge --quit' \
+    saves them as a stash entry; plain 'git stash pop' acts on the project's repository";
+
 /// The line after a command refused, exit 128, while the private index holds unmerged
 /// entries and no stopped rebase or in-progress merge, cherry-pick, or revert hint
 /// decided first (`Holds/G19`, `Holds/G18`, G25): Git's advice names plain
@@ -183,9 +203,21 @@ const MERGED_CHANGES: &[u8] = b"the private changes carried across the switch ca
     'git dupe stash pop' applies the entry again later; plain 'git add', 'git stash', and \
     'git reset' act on the project's repository";
 
+// As `MERGED_CHANGES` when the switch also left `HEAD` detached (`Holds/G19` entry 8):
+// notes detachment and names `switch -c` once conflicts are resolved, never an immediate
+// `switch -`, which refuses over unmerged entries.
+const MERGED_CHANGES_DETACHED: &[u8] = b"HEAD is now detached in the private repository and \
+    the private changes carried across the switch came back with conflicts: \
+    'git dupe add <path>' marks each one resolved; where Git also kept them as a stash \
+    entry, as it does from 2.55.0, 'git dupe stash drop' then drops the entry, or \
+    'git dupe reset --hard' throws away the changes that came back, conflicts and all, and \
+    'git dupe stash pop' applies the entry again later; once conflicts are resolved, \
+    'git dupe switch -c <new-branch-name>' keeps commits made here on a new branch; plain \
+    'git add', 'git stash', 'git reset', and 'git switch' act on the project's repository";
+
 /// The entries of the table, in its order: where a word has several, the first whose
-/// words, end, and state hold decides.
-const FAMILIES: [Family; 18] = [
+/// words, end, and state hold decides (`Carried` precedes `Detached`, `Holds/G19`).
+const FAMILIES: [Family; 20] = [
     Family {
         word: b"rebase",
         excluding: None,
@@ -206,6 +238,13 @@ const FAMILIES: [Family; 18] = [
         requiring: None,
         trigger: Trigger::Unmerged,
         line: AUTOSTASH,
+    },
+    Family {
+        word: b"merge",
+        excluding: Some(quits),
+        requiring: None,
+        trigger: Trigger::MergeAutostashPending,
+        line: MERGE_AUTOSTASH_PENDING,
     },
     Family {
         word: b"merge",
@@ -237,6 +276,13 @@ const FAMILIES: [Family; 18] = [
     },
     Family {
         word: b"commit",
+        excluding: None,
+        requiring: None,
+        trigger: Trigger::CommitAutostash,
+        line: AUTOSTASH,
+    },
+    Family {
+        word: b"commit",
         excluding: Some(|word| matches!(word, b"--allow-empty" | b"--dry-run")),
         requiring: Some(reads_as_amend),
         trigger: Trigger::ExitedOne,
@@ -248,6 +294,20 @@ const FAMILIES: [Family; 18] = [
         requiring: None,
         trigger: Trigger::ExitedOneWhile("CHERRY_PICK_HEAD"),
         line: CHERRY_PICK,
+    },
+    Family {
+        word: b"checkout",
+        excluding: None,
+        requiring: Some(reads_as_merge),
+        trigger: Trigger::Carried,
+        line: MERGED_CHANGES,
+    },
+    Family {
+        word: b"switch",
+        excluding: None,
+        requiring: Some(reads_as_merge),
+        trigger: Trigger::Carried,
+        line: MERGED_CHANGES,
     },
     Family {
         word: b"checkout",
@@ -269,20 +329,6 @@ const FAMILIES: [Family; 18] = [
         requiring: Some(reads_as_delete),
         trigger: Trigger::ExitedOne,
         line: UNMERGED,
-    },
-    Family {
-        word: b"checkout",
-        excluding: None,
-        requiring: Some(reads_as_merge),
-        trigger: Trigger::Carried,
-        line: MERGED_CHANGES,
-    },
-    Family {
-        word: b"switch",
-        excluding: None,
-        requiring: Some(reads_as_merge),
-        trigger: Trigger::Carried,
-        line: MERGED_CHANGES,
     },
     Family {
         word: b"merge",
@@ -358,13 +404,23 @@ enum Trigger {
     ExitedOneWhile(&'static str),
     /// A run that exited 0, while `ls-files -u -z` lists an unmerged entry.
     Unmerged,
+    /// A `merge` that exited 0 with nothing unmerged while `MERGE_AUTOSTASH` still stands:
+    /// picks `MERGE_AUTOSTASH_PENDING` while `MERGE_HEAD` stands on disk, else
+    /// `SQUASH_AUTOSTASH_PENDING`.
+    MergeAutostashPending,
+    /// A `commit` before which `MERGE_HEAD`/`MERGE_MSG`/`SQUASH_MSG` and `MERGE_AUTOSTASH`
+    /// stood, exiting 0 with no rebase stopped, `MERGE_AUTOSTASH` gone, and unmerged
+    /// entries in `ls-files -u -z`.
+    CommitAutostash,
     /// A run that exited 128, while `ls-files -u -z` lists an unmerged entry.
     RefusedUnmerged,
     /// A run that exited 0 and left a branch for a detached `HEAD`: `symbolic-ref -q HEAD`
     /// exited 0 before it and exits 1 after it.
     Detached,
-    /// A run that exited 0 and moved `HEAD`, `symbolic-ref -q HEAD` answering otherwise
-    /// after it than before it, while `ls-files -u -z` lists an unmerged entry.
+    /// A run that exited 0 and moved `HEAD`, `symbolic-ref -q HEAD` or `rev-parse HEAD`
+    /// answering otherwise after it than before it, while `ls-files -u -z` lists an
+    /// unmerged entry: picks `MERGED_CHANGES_DETACHED` when `HEAD` is detached after the
+    /// run, else `MERGED_CHANGES`.
     Carried,
     /// A run that exited 1.
     ExitedOne,
@@ -377,6 +433,10 @@ enum Question {
     Stopped(&'static [Marker]),
     /// Whether `rev-parse -q --verify <name>` names a commit.
     Verifies(&'static str),
+    /// Whether `MERGE_AUTOSTASH` stands (regular file by `lstat`, else `show-ref`).
+    MergeAutostash,
+    /// Whether `MERGE_HEAD` is a regular file in the private Git directory by `lstat`.
+    MergeHeadOnDisk,
     /// Whether `symbolic-ref -q HEAD` finds `HEAD` on a branch, or detached.
     OnABranch,
     /// Whether `symbolic-ref -q HEAD` answers otherwise after the run than before it.
@@ -436,7 +496,11 @@ pub fn before(words: &[Vec<u8>], against: Against) -> Then {
             standing: None,
         };
     }
-    before_asking(words, |commit| standing(against, commit))
+    before_asking(
+        words,
+        |commit| standing(against, commit),
+        || commit_autostash_before(against),
+    )
 }
 
 /// Writes the hint, after a run that ended as `ended`, of the first entry whose end and
@@ -477,11 +541,26 @@ pub fn after(then: Then, ended: &Outcome, against: Against) {
 /// The entries `words` admit, and, where one of them reads `HEAD`, where `standing` finds
 /// it before the run, the commit too where an entry reads it: those for a detached `HEAD`
 /// only where it is on a branch, and none that reads it where `standing` answers nothing.
-fn before_asking(words: &[Vec<u8>], standing: impl FnOnce(bool) -> Option<Standing>) -> Then {
+/// For `commit`, `Trigger::CommitAutostash` is kept only when `commit_autostash` reports a
+/// merge/squash state with `MERGE_AUTOSTASH` standing before the run (`Holds/G19` entry 2).
+fn before_asking(
+    words: &[Vec<u8>],
+    standing: impl FnOnce(bool) -> Option<Standing>,
+    commit_autostash: impl FnOnce() -> bool,
+) -> Then {
     let mut then = Then {
         families: admitted(words),
         standing: None,
     };
+    if then
+        .families
+        .iter()
+        .any(|family| family.trigger == Trigger::CommitAutostash)
+        && !commit_autostash()
+    {
+        then.families
+            .retain(|family| family.trigger != Trigger::CommitAutostash);
+    }
     let reads_head =
         |family: &&Family| matches!(family.trigger, Trigger::Detached | Trigger::Carried);
     if !then.families.iter().any(reads_head) {
@@ -502,6 +581,26 @@ fn before_asking(words: &[Vec<u8>], standing: impl FnOnce(bool) -> Option<Standi
         });
     then.standing = found;
     then
+}
+
+/// Whether `lstat` finds `MERGE_HEAD`, `MERGE_MSG`, or `SQUASH_MSG` in the private Git
+/// directory and `MERGE_AUTOSTASH` stands (`Holds/G19` entry 2): ordinary commits see none
+/// of those entries and run zero Git processes (G22).
+fn commit_autostash_before(against: Against) -> bool {
+    let Some(git_directory) = against.private_repository() else {
+        return false;
+    };
+    has_merge_message_or_head(git_directory)
+        && matches!(
+            attachment::merge_autostash(against),
+            MergeAutostash::Present
+        )
+}
+
+fn has_merge_message_or_head(git_directory: &Path) -> bool {
+    ["MERGE_HEAD", "MERGE_MSG", "SQUASH_MSG"]
+        .iter()
+        .any(|name| fs::symlink_metadata(git_directory.join(name)).is_ok())
 }
 
 /// The entries whose word begins `words` and whose hint the rest admit, in the table's
@@ -541,11 +640,12 @@ fn reads_as_amend(word: &[u8]) -> bool {
     word.len() >= 4 && b"--amend".starts_with(word)
 }
 
-/// Whether `checkout` or `switch` reads `word` as `--merge`: the word itself, or a word
-/// beginning with one `-` that holds `m` among its letters, which a value attached to
+/// Whether `checkout` or `switch` reads `word` as `--merge` in every listed release (S12):
+/// `--merge` or a prefix of it at least three bytes long (`--m` through `--merge`), or a
+/// word beginning with one `-` that holds `m` among its letters, which a value attached to
 /// another letter can also spell, the line being true either way.
 fn reads_as_merge(word: &[u8]) -> bool {
-    word == b"--merge"
+    (word.len() >= 3 && b"--merge".starts_with(word))
         || word
             .strip_prefix(b"-")
             .is_some_and(|letters| !letters.starts_with(b"-") && letters.contains(&b'm'))
@@ -628,14 +728,38 @@ fn follows(
             }
         }
         Trigger::Unmerged => exited_0 && ask(Question::Unmerged) == Answer::Yes,
+        Trigger::MergeAutostashPending => {
+            if !exited_0 || ask(Question::MergeAutostash) != Answer::Yes {
+                return None;
+            }
+            return match ask(Question::MergeHeadOnDisk) {
+                Answer::Yes => Some(MERGE_AUTOSTASH_PENDING),
+                Answer::No => Some(SQUASH_AUTOSTASH_PENDING),
+                Answer::Unanswered => None,
+            };
+        }
+        Trigger::CommitAutostash => {
+            exited_0
+                && ask(Question::Stopped(A_REBASE_STOPPED)) == Answer::No
+                && ask(Question::MergeAutostash) == Answer::No
+                && ask(Question::Unmerged) == Answer::Yes
+        }
         Trigger::RefusedUnmerged => {
             *end == End::Code(128) && ask(Question::Unmerged) == Answer::Yes
         }
         Trigger::Detached => exited_0 && ask(Question::OnABranch) == Answer::No,
         Trigger::Carried => {
-            exited_0
-                && ask(Question::Moved) == Answer::Yes
-                && ask(Question::Unmerged) == Answer::Yes
+            if !exited_0
+                || ask(Question::Moved) != Answer::Yes
+                || ask(Question::Unmerged) != Answer::Yes
+            {
+                return None;
+            }
+            return match ask(Question::OnABranch) {
+                Answer::Yes => Some(MERGED_CHANGES),
+                Answer::No => Some(MERGED_CHANGES_DETACHED),
+                Answer::Unanswered => None,
+            };
         }
         Trigger::ExitedOne => exited_1,
     };
@@ -648,6 +772,23 @@ fn asked(question: Question, against: Against) -> Answer {
     let name = match question {
         Question::Stopped(markers) => return stopped(against, markers),
         Question::Unmerged => return unmerged(against),
+        Question::MergeAutostash => {
+            return match attachment::merge_autostash(against) {
+                MergeAutostash::Present => Answer::Yes,
+                MergeAutostash::Absent => Answer::No,
+                MergeAutostash::Failed(_) => Answer::Unanswered,
+            };
+        }
+        Question::MergeHeadOnDisk => {
+            return match against.private_repository() {
+                Some(git_directory) => match attachment::merge_head_stands(git_directory) {
+                    Ok(true) => Answer::Yes,
+                    Ok(false) => Answer::No,
+                    Err(_) => Answer::Unanswered,
+                },
+                None => Answer::Unanswered,
+            };
+        }
         Question::Verifies(name) => name,
         Question::OnABranch | Question::Moved => return Answer::Unanswered,
     };
@@ -763,5 +904,7 @@ fn marked(git_directory: &Path, markers: &[Marker]) -> bool {
     })
 }
 
+#[cfg(test)]
+mod autostash_and_checkout_tests;
 #[cfg(test)]
 mod tests;

@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::files::name;
-use super::output::{End, Output, names};
+use super::output::{End, Output, holds, names};
 use super::platform::as_git_spells_bytes;
 use super::scenario::{Git, Scenario};
 
@@ -285,4 +285,39 @@ pub fn region_rules(directory: &Path) -> Vec<Vec<u8>> {
     region(directory)
         .unwrap_or_else(|| panic!("no region in {}", directory.display()))
         .rules
+}
+
+/// Migrates the private repository of `root` to `reftable` ref storage when the active Git
+/// release supports `git refs migrate` with reflogs (Git 2.48.0+). Reports `part` via
+/// `Scenario::unavailable` on releases that lack `git refs` or reflog migration, and fails
+/// the scenario if migration fails unexpectedly on a supported release.
+pub fn migrate_private_to_reftable(s: &Scenario, root: &Path, part: &str) -> bool {
+    let migrated = s
+        .private(root)
+        .git(["refs", "migrate", "--ref-format=reftable"])
+        .run();
+    if migrated.end == End::Code(0) {
+        let format = s
+            .private(root)
+            .git(["rev-parse", "--show-ref-format"])
+            .succeeds();
+        assert_eq!(format.stdout, b"reftable\n", "{format:?}");
+        return true;
+    }
+    if holds(&migrated.stderr, b"is not a git command")
+        || holds(&migrated.stderr, b"migrating reflogs is not supported")
+    {
+        s.unavailable(
+            part,
+            &format!(
+                "Git {} cannot migrate a repository with reflogs to reftable",
+                s.release_word()
+            ),
+        );
+        return false;
+    }
+    panic!(
+        "reftable migration failed on Git {}: {migrated:?}",
+        s.release_word()
+    );
 }

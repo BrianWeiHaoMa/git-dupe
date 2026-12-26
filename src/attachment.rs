@@ -42,7 +42,9 @@ mod write;
 
 pub use attributes::Unwritten;
 pub use clone::{Cloned, NotCloned, clone};
-pub use detach::{NotDetached, NotRemoved, detach};
+pub use detach::{
+    MergeAutostash, NotDetached, NotRemoved, detach, merge_autostash, merge_head_stands,
+};
 pub use init::{Initialized, NotInitialized, init};
 pub use refusals::Refusal;
 pub use settings::Unresolved;
