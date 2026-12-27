@@ -1,5 +1,7 @@
 use super::*;
-use crate::links_and_modes::{at_the_top, names_every_byte_string, remove_link, symlink};
+use crate::links_and_modes::{
+    at_the_top, fifo, names_every_byte_string, remove_link, set_mode, symlink,
+};
 
 /// What Git prints for an answer these checks spell with `/w`, `/x`, and `/elsewhere` lines:
 /// paths this platform calls absolute, `C:/w` on Windows, where `/w` is not (S23).
@@ -209,6 +211,39 @@ fn a_directory_by_lstat_is_never_a_link_to_one() {
     assert!(directory_at(&root, b"directory"));
     for path in [&b"file"[..], b"link", b"dangling", b"nothing"] {
         assert!(!directory_at(&root, path), "{}", path.escape_ascii());
+    }
+}
+
+#[test]
+fn readable_regular_file_at_rejects_links_directories_missing_and_unreadable_files() {
+    let root = standing("readable-regular-file");
+    symlink("file", root.join("file-link")).unwrap();
+    assert!(readable_regular_file_at(&root, b"file"));
+    for path in [
+        &b"directory"[..],
+        b"link",
+        b"file-link",
+        b"dangling",
+        b"nothing",
+        b"\xff",
+    ] {
+        assert!(
+            !readable_regular_file_at(&root, path),
+            "{}",
+            path.escape_ascii()
+        );
+    }
+    if let Some(created) = fifo(&root.join("pipe")) {
+        created.unwrap();
+        assert!(!readable_regular_file_at(&root, b"pipe"));
+    }
+    let denied = root.join("denied");
+    fs::write(&denied, b"secret").unwrap();
+    if let Some(changed) = set_mode(&denied, 0o000) {
+        changed.unwrap();
+        let can_open = fs::File::open(&denied).is_ok();
+        assert_eq!(readable_regular_file_at(&root, b"denied"), can_open);
+        set_mode(&denied, 0o600).unwrap().unwrap();
     }
 }
 

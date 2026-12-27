@@ -76,6 +76,38 @@ pub fn mode(_: &Path) -> Option<u32> {
     None
 }
 
+/// Sets Unix permission bits on `path`; returns `None` on Windows.
+#[cfg(unix)]
+pub fn set_mode(path: &Path, bits: u32) -> Option<io::Result<()>> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(fs::set_permissions(path, Permissions::from_mode(bits)))
+}
+
+/// None: Windows has no mode bits.
+#[cfg(windows)]
+pub fn set_mode(_: &Path, _: u32) -> Option<io::Result<()>> {
+    None
+}
+
+/// Creates a FIFO (named pipe) at `path` via `mkfifo`; returns `None` on Windows or when
+/// `mkfifo` is unavailable.
+#[cfg(unix)]
+pub fn fifo(path: &Path) -> Option<io::Result<()>> {
+    let status = std::process::Command::new("mkfifo").arg(path).status();
+    match status {
+        Ok(exit) if exit.success() => Some(Ok(())),
+        Ok(exit) => Some(Err(io::Error::other(format!("mkfifo exited {exit}")))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => Some(Err(err)),
+    }
+}
+
+/// None: Windows has no POSIX FIFO.
+#[cfg(windows)]
+pub fn fifo(_: &Path) -> Option<io::Result<()>> {
+    None
+}
+
 /// The device and inode of what stands at `path` by `lstat`.
 #[cfg(unix)]
 pub fn identity(path: &Path) -> Option<(u64, u64)> {

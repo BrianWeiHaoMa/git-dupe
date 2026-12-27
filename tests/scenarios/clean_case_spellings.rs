@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{
-    End, Output, Scenario, equates_spellings, holds, junction, private_add, report, symlink,
-    under_each_release, word, write,
+    End, Output, Scenario, Tree, changed_since, equates_spellings, holds, junction, names,
+    private_add, report, symlink, under_each_release, word, write,
 };
 
 /// Whether the volume this scenario needs is absent here, which it then reports.
@@ -266,6 +266,195 @@ fn a_symbolic_link_at_a_hidden_path_is_kept_with_what_it_leads_to() {
             assert!(link.unwrap().file_type().is_symlink(), "after {words:?}");
             stands(&root, "backing/draft.md", b"draft\n", words);
             stands(&root, "backing/README.md", b"public\n", words);
+        }
+    });
+}
+
+/// Multi-spelling hidden directories (`tree/Hidden` beside `tree/hidden`) and a nested
+/// repository matched by ASCII case alongside another hidden directory (`Repo/.git` beside
+/// `repo/b`) are `case-reached` under `clean -fX` when the index tracks a file under one
+/// spelling: no hidden directory receives `-e '<rule>/'`, so on a case-insensitive volume
+/// `tree/Hidden/private` survives and on every volume an ignored sibling beside an
+/// unrelated hidden directory (`tmp/junk.log`) is removed (G16, `Holds/G16`).
+#[test]
+fn multi_spelling_hidden_directories_and_nested_repo_are_case_reached_under_clean_x() {
+    under_each_release(|s| {
+        // Case 1: Two ASCII-case spellings of a hidden directory (`tree/Hidden`, `tree/hidden`)
+        // with `tree/Hidden/public` tracked and `tree/Hidden/private` untracked.
+        let root = s.dir().join("multi-spelling");
+        s.attached_project(&root);
+        write(&root, ".gitignore", b"*.log\n");
+        s.git(["add", "--", ".gitignore"]).from(&root).succeeds();
+        s.commit_public(&root);
+        write(&root, "tree/Hidden/private", b"private\n");
+        write(&root, "tree/hidden/other", b"other\n");
+        write(&root, "tmp/notes/secret", b"secret\n");
+        write(&root, "tmp/junk.log", b"ignored\n");
+        write(&root, ".gitdupe", b"tree/Hidden\ntree/hidden\ntmp/notes\n");
+        s.git(["dupe", "status"]).from(&root).succeeds();
+        public_file(s, &root, "tree/Hidden/public");
+
+        cleaned(s, &root, &["-fX"]);
+        stands(&root, "tree/Hidden/private", b"private\n", &["-fX"]);
+        stands(&root, "tree/Hidden/public", b"public\n", &["-fX"]);
+        stands(&root, "tmp/notes/secret", b"secret\n", &["-fX"]);
+        gone(&root, "tmp/junk.log", &["-fX"]);
+
+        // Case 2: Untracked nested repository `Repo/.git` above `Repo/a` beside `repo/b`
+        // (hidden directory holding tracked `repo/b/public`).
+        let nested = s.dir().join("nested-case-reached");
+        s.attached_project(&nested);
+        write(&nested, ".gitignore", b"*.log\n");
+        s.git(["add", "--", ".gitignore"]).from(&nested).succeeds();
+        s.commit_public(&nested);
+        fs::create_dir_all(nested.join("Repo/.git")).unwrap();
+        write(&nested, "Repo/a", b"nested-private\n");
+        write(&nested, "repo/b/private", b"b-private\n");
+        write(&nested, "tmp/notes/secret", b"secret\n");
+        write(&nested, "tmp/junk.log", b"ignored\n");
+        write(&nested, ".gitdupe", b"Repo/a\nrepo/b\ntmp/notes\n");
+        s.git(["dupe", "status"]).from(&nested).succeeds();
+        public_file(s, &nested, "repo/b/public");
+
+        cleaned(s, &nested, &["-fX"]);
+        stands(&nested, "Repo/a", b"nested-private\n", &["-fX"]);
+        stands(&nested, "repo/b/private", b"b-private\n", &["-fX"]);
+        stands(&nested, "repo/b/public", b"public\n", &["-fX"]);
+        stands(&nested, "tmp/notes/secret", b"secret\n", &["-fX"]);
+        gone(&nested, "tmp/junk.log", &["-fX"]);
+    });
+}
+
+/// On a case-insensitive volume (macOS APFS, Windows NTFS), `clean -X` refuses exit 128
+/// deleting nothing when an ancestor directory stands on disk in another spelling than the
+/// hidden path's directory and a tracked `.gitignore` matching it in ASCII case lacks a
+/// readable regular file on disk — in both the positive (`Tree/.gitignore` with `.gitdupe`
+/// `tree/build/keep`) and reverse (`a/.gitignore` with on-disk `A/cache/`) directions, for
+/// a live symlink at `Tree/.gitignore`, and on macOS APFS for a decomposed NFD directory on
+/// disk (`Cafe\u{0301}`) under NFC `Caf\u{00e9}/.gitignore` (G16, G22, S4, S5).
+#[test]
+fn case_variant_sparse_gitignore_refuses_clean_x_on_case_insensitive_volume() {
+    under_each_release(|s| {
+        if no_such_volume(s) {
+            return;
+        }
+        let assert_refused = |output: &Output, ancestor: &[u8], ignore: &[u8], ctx: &str| {
+            assert_eq!(output.end, End::Code(128), "{ctx}: {output:?}");
+            assert!(output.stdout.is_empty(), "{ctx}: {output:?}");
+            let fatals = output.lines("fatal");
+            assert_eq!(fatals.len(), 1, "{ctx}: {output:?}");
+            let line = fatals[0];
+            names(line, ancestor);
+            names(line, ignore);
+            assert!(
+                !holds(line, b"reapply") && !holds(line, b"sparse-checkout"),
+                "{ctx}: {output:?}"
+            );
+        };
+
+        // Case 1: Positive off-disk `Tree/.gitignore` (`/build/`), on-disk `Tree/build/`,
+        // `.gitdupe` lists `tree/build/keep` (indexed ancestor: no tracked file under build).
+        let pos = s.dir().join("case-pos");
+        s.attached_repository(&pos);
+        write(&pos, "src/app.txt", b"app\n");
+        write(&pos, "Tree/.gitignore", b"/build/\n");
+        s.git(["add", "--", "src/app.txt", "Tree/.gitignore"])
+            .from(&pos)
+            .succeeds();
+        s.commit_public(&pos);
+        s.git(["sparse-checkout", "init", "--cone"])
+            .from(&pos)
+            .succeeds();
+        s.git(["sparse-checkout", "set", "src"])
+            .from(&pos)
+            .succeeds();
+        write(&pos, "Tree/build/keep", b"private\n");
+        write(&pos, "Tree/build/out.tmp", b"ignored\n");
+        write(&pos, ".gitdupe", b"tree/build/keep\n");
+        s.git(["dupe", "status"]).from(&pos).succeeds();
+
+        let before = Tree::working(&pos);
+        for flags in ["-ndX", "-fdX", "-fX"] {
+            let output = s.git(["dupe", "clean", flags]).from(&pos).run();
+            assert_refused(&output, b"tree/build", b"Tree/.gitignore", flags);
+            assert!(changed_since(&before, &pos).is_empty(), "{flags}");
+        }
+        stands(&pos, "Tree/build/keep", b"private\n", &["-fdX"]);
+
+        // Live symlink at `Tree/.gitignore` also refuses (Git uses O_NOFOLLOW).
+        write(&pos, "Tree/rules", b"*.other\n");
+        symlink("rules", pos.join("Tree/.gitignore")).unwrap();
+        let output = s.git(["dupe", "clean", "-fdX"]).from(&pos).run();
+        assert_refused(&output, b"tree/build", b"Tree/.gitignore", "live-symlink");
+        stands(&pos, "Tree/build/keep", b"private\n", &["-fdX"]);
+
+        // Control: readable regular file at `Tree/.gitignore` succeeds selectively.
+        fs::remove_file(pos.join("Tree/.gitignore")).unwrap();
+        write(&pos, "Tree/.gitignore", b"/build/\n");
+        cleaned(s, &pos, &["-fdX"]);
+        stands(&pos, "Tree/build/keep", b"private\n", &["-fdX"]);
+        gone(&pos, "Tree/build/out.tmp", &["-fdX"]);
+
+        // Case 2: Reverse case — off-disk `a/.gitignore` (`/cache`), on-disk `A/cache/`,
+        // `.gitdupe` lists `a/cache/private`, unignored `A/cache/visible` beside it.
+        let rev = s.dir().join("case-rev");
+        s.attached_repository(&rev);
+        write(&rev, "src/app.txt", b"app\n");
+        write(&rev, "a/.gitignore", b"/cache\n");
+        s.git(["add", "--", "src/app.txt", "a/.gitignore"])
+            .from(&rev)
+            .succeeds();
+        s.commit_public(&rev);
+        s.git(["sparse-checkout", "init", "--cone"])
+            .from(&rev)
+            .succeeds();
+        s.git(["sparse-checkout", "set", "src"])
+            .from(&rev)
+            .succeeds();
+        write(&rev, "A/cache/private", b"private\n");
+        write(&rev, "A/cache/visible", b"unignored\n");
+        write(&rev, ".gitdupe", b"a/cache/private\n");
+        s.git(["dupe", "status"]).from(&rev).succeeds();
+
+        let before_rev = Tree::working(&rev);
+        for flags in ["-ndX", "-fdX"] {
+            let output = s.git(["dupe", "clean", flags]).from(&rev).run();
+            assert_refused(&output, b"a/cache", b"a/.gitignore", flags);
+            assert!(changed_since(&before_rev, &rev).is_empty(), "{flags}");
+        }
+        stands(&rev, "A/cache/visible", b"unignored\n", &["-fdX"]);
+
+        // Case 3: macOS APFS NFD on-disk directory (`Cafe\u{0301}`) vs NFC `Caf\u{00e9}/.gitignore`.
+        if word() == "macos" {
+            let nfd = s.dir().join("apfs-nfd");
+            s.attached_repository(&nfd);
+            write(&nfd, "src/app.txt", b"app\n");
+            write(&nfd, "Caf\u{00e9}/.gitignore", b"/build/\n");
+            s.git(["add", "--", "src/app.txt", "Caf\u{00e9}/.gitignore"])
+                .from(&nfd)
+                .succeeds();
+            s.commit_public(&nfd);
+            s.git(["sparse-checkout", "init", "--cone"])
+                .from(&nfd)
+                .succeeds();
+            s.git(["sparse-checkout", "set", "src"])
+                .from(&nfd)
+                .succeeds();
+            write(&nfd, "Cafe\u{0301}/build/keep", b"private\n");
+            write(&nfd, "Cafe\u{0301}/build/out.tmp", b"ignored\n");
+            write(&nfd, ".gitdupe", "Caf\u{00e9}/build/keep\n".as_bytes());
+            s.git(["dupe", "status"]).from(&nfd).succeeds();
+
+            let before_nfd = Tree::working(&nfd);
+            let output = s.git(["dupe", "clean", "-fdX"]).from(&nfd).run();
+            assert_refused(
+                &output,
+                "Caf\u{00e9}/build".as_bytes(),
+                "Caf\u{00e9}/.gitignore".as_bytes(),
+                "apfs-nfd",
+            );
+            assert!(changed_since(&before_nfd, &nfd).is_empty(), "apfs-nfd");
+            stands(&nfd, "Cafe\u{0301}/build/keep", b"private\n", &["-fdX"]);
         }
     });
 }

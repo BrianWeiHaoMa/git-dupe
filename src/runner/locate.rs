@@ -307,6 +307,18 @@ pub fn directory_at(root: &Path, path: &[u8]) -> bool {
     lstat(root, path).is_some_and(|found| found.is_dir())
 }
 
+/// Whether `lstat` finds a regular file at the root-relative `path` that opens for reading:
+/// a symbolic link (live or dangling), a directory, a special file (such as a FIFO), an
+/// unreadable file, or bytes that are no name on this platform all answer false
+/// (`Holds/G16`, `Holds/G30`, S4).
+pub fn readable_regular_file_at(root: &Path, path: &[u8]) -> bool {
+    let Some(full) = bytes::under(root, path) else {
+        return false;
+    };
+    fs::symlink_metadata(&full).is_ok_and(|found| found.file_type().is_file())
+        && fs::File::open(&full).is_ok()
+}
+
 /// Whether `lstat` finds at the root-relative `path` a directory holding a `.git` entry of
 /// any kind, a dangling link included: a nested repository as G16 counts one, whether or
 /// not Git would open it, a submodule's checkout among them (`Holds/G12`, `Holds/G16`).

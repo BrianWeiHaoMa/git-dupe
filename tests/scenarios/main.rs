@@ -68,6 +68,7 @@ mod clean_past_the_command_line;
 mod clean_past_the_command_line_layouts;
 mod clean_run;
 mod clean_sparse_checkout;
+mod clean_sparse_gitignore;
 mod clean_unread_words;
 mod clone;
 mod clone_alias;

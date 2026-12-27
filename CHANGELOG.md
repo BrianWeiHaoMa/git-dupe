@@ -11,11 +11,15 @@ Every change a user of git-dupe would notice, newest first, in the form of
 ### Fixed
 
 - `git dupe clean -X` (without `-x`) now refuses, exit 128, deleting nothing, when a
-  `.gitignore` tracked in the index `clean` reads is absent from disk at the root or in a
-  directory above a protected ancestor at, above, or below which that index tracks a path,
-  naming that ancestor and the missing `.gitignore`: previously, a sparse-excluded
-  `.gitignore` over a directory holding both a publicly tracked file and a hidden path could
-  delete the hidden file or an unignored sibling.
+  `.gitignore` tracked in the index `clean` reads lacks a readable regular file on disk
+  (absent, a symbolic link, a directory, or unreadable) at the root or above a protected
+  ancestor at, above, or below a tracked path or holding `*`, `?`, `[`, or `\` — or in a
+  tracked directory matching an ancestor directory in ASCII case whose on-disk parent
+  directory entries differ from its spelling byte for byte (or cannot be read) — naming
+  that ancestor and `.gitignore`; routes askable ancestors holding `*`, `?`, `[`, or `\`
+  to `--no-index`; and treats index entries at or below a hidden directory or untracked
+  nested repository by ASCII case and not by bytes as `case-reached`, keeping
+  multi-spelling hidden directories un-ignored under `-X` without `-d` or pathspecs.
 - `git dupe clean -x` (without `-X`, `-e`, or a non-literal pathspec) now spares a directory
   standing on disk at a publicly tracked file's path whole whenever no pathspec or starting
   directory reaches strictly below it, matching plain `git clean -x` instead of deleting

@@ -129,6 +129,10 @@ fn split_ancestors_separates_paths_with_and_without_exact_tracked_entries() {
         "vendor",
         "vendor/notes",
         "wasfile",
+        "work/a[b]",
+        "work/a\\b",
+        "work/d*",
+        "work/d?",
     ]);
     let tracked = set(&[
         "build/pub.txt",
@@ -139,19 +143,23 @@ fn split_ancestors_separates_paths_with_and_without_exact_tracked_entries() {
         "vendor",
         "wasfile",
     ]);
-    let (without_tracked, with_tracked) = split_ancestors(&askable, &tracked);
+    let (indexed, no_index) = split_ancestors(&askable, &tracked);
     assert_eq!(
-        without_tracked,
+        indexed,
         vec![b"build/priv".as_slice(), b"pkg/build".as_slice()]
     );
     assert_eq!(
-        with_tracked,
+        no_index,
         vec![
             b"build".as_slice(),
             b"pkg".as_slice(),
             b"vendor".as_slice(),
             b"vendor/notes".as_slice(),
             b"wasfile".as_slice(),
+            b"work/a[b]".as_slice(),
+            b"work/a\\b".as_slice(),
+            b"work/d*".as_slice(),
+            b"work/d?".as_slice(),
         ]
     );
 }
@@ -405,21 +413,49 @@ fn each_pattern_carries_the_path_its_rule_is_written_from() {
 }
 
 #[test]
-fn an_entry_is_case_reached_when_no_query_path_covers_its_bytes() {
+fn an_entry_is_case_reached_when_no_query_path_covers_its_bytes_or_another_spelling_matches() {
+    let empty = set(&[]);
     let query = set(&["notes", "other", "a/deep"]);
-    assert!(!case_reached(&query, &set(&[])));
+    assert!(!case_reached(&query, &empty, &empty));
     // What an ancestor of one covers is no covering: it can lie below it in another case.
-    assert!(case_reached(&set(&["a/deep"]), &set(&["a/Deep/x"])));
+    assert!(case_reached(&set(&["a/deep"]), &empty, &set(&["a/Deep/x"])));
     assert!(!case_reached(
         &query,
+        &empty,
         &set(&["notes", "other/README.md", "a/deep/er/x"])
     ));
     // One such entry is enough, whatever the others are covered by.
     assert!(case_reached(
         &query,
+        &empty,
         &set(&["Notes/README.md", "other/README.md"])
     ));
-    assert!(case_reached(&query, &set(&["a/Deep/x"])));
+    assert!(case_reached(&query, &empty, &set(&["a/Deep/x"])));
     // A whole component, not a prefix of the bytes.
-    assert!(case_reached(&query, &set(&["notes2/x"])));
+    assert!(case_reached(&query, &empty, &set(&["notes2/x"])));
+    // Two ASCII-case spellings in `entered`: the entry lies under `tree/Hidden` by bytes
+    // AND under `tree/hidden` without regard to ASCII case and not by bytes.
+    assert!(case_reached(
+        &set(&["tree/Hidden", "tree/hidden"]),
+        &empty,
+        &set(&["tree/Hidden/public"])
+    ));
+    assert!(case_reached(
+        &set(&["a", "A/b"]),
+        &empty,
+        &set(&["A/b/public"])
+    ));
+    // Nested repository matched by ASCII case and not by bytes alongside another `entered`
+    // path that covers the entry by bytes.
+    assert!(case_reached(
+        &set(&["repo/b"]),
+        &set(&["Repo"]),
+        &set(&["repo/b/public"])
+    ));
+    // Non-overlapping siblings differing in case are not case-reached.
+    assert!(!case_reached(
+        &set(&["notes/a", "Notes/b"]),
+        &empty,
+        &set(&["Notes/b/public"])
+    ));
 }

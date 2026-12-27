@@ -2,17 +2,17 @@ usage: git dupe clean [<options>] [--] [<pathspec>...]
 
 Runs Git's own clean of the project, in the project's repository, from the
 current directory, with your words, and never deletes a hidden path, what lies
-below one, or an untracked nested repository that holds one; the rest as Git's
-clean does it, with sparse-index advice off. Under -X, an ignored directory
-holding a hidden path is opened, its hidden paths excluded, nested repos and
-other ignored dirs taken whole: with -d at top without pathspecs other ignored
-files go; else those reached do, and without -d or pathspecs a dir holding only
-these, hidden dirs, and ignored files stays whole unless a tracked path reaches
-one by case. Refused: -X with -e; -X (not -x) with a tracked .gitignore missing
-on disk above an ancestor at, above, or below a tracked path; any form while
-.gitdupe is unreadable or a hidden path is beyond a symbolic link; a pathspec
-holding *, ?, [, \ off Windows, or beginning with : and not :/ alone, while one
-lies in an unhidden directory the project tracks nothing in.
+below one, or an untracked nested repo holding one; else as Git's clean, with
+sparse-index advice off. Under -X, an ignored dir with a hidden path opens, its
+hidden paths excluded, nested repos and other ignored dirs whole: with -d at
+top without pathspecs other ignored files go; else reached ones do; without -d
+or pathspecs a dir of only these, hidden dirs, and ignored files stays whole
+unless a tracked path reaches one by case. Refused: -X with -e; -X (not -x) if
+a tracked .gitignore is no readable regular file on disk above an ancestor
+at/above/below a tracked path, holding *,?,[,\, or below a differing/unreadable
+dir; any form if .gitdupe is unreadable or a hidden path is beyond a symbolic
+link; a pathspec holding *, ?, [, \ off Windows, or beginning with : and not :/
+alone, while one lies in an unhidden directory the project tracks nothing in.
 
 Options, each meaning what it means to Git:
   -n, --dry-run  -f, --force  -i, --interactive  -q, --quiet  -d  -x  -X

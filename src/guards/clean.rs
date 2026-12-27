@@ -6,10 +6,10 @@
 //! tracked paths at or below either, in every spelling of their ASCII case, and, given a
 //! non-literal pathspec, `-x` without `-X` and `-e`, or `-X`, below the outermost
 //! ancestor of each region or spared path, in the index `clean` reads, and, under `-X`,
-//! the ancestors public Git ignores and whether a tracked `.gitignore` above one asked
-//! with `--no-index` stands on disk. This part runs nothing and reads no file; the rule
-//! of a path is the keeper's one rule form, handed in by the caller, so that nothing here
-//! escapes a path a second way.
+//! the ancestors public Git ignores, whether a tracked `.gitignore` has a readable
+//! regular file on disk, and whether an ancestor directory differs in on-disk spelling.
+//! This part runs nothing and reads no file; the rule of a path is the keeper's one rule
+//! form, handed in by the caller, so that nothing here escapes a path a second way.
 //!
 //! What the code below cannot show:
 //!
@@ -19,8 +19,12 @@
 //! - Git adds no pathspec of git-dupe's to the run: a pathspec makes `clean` delete
 //!   untracked directories without `-d` (S4). Everything is said through `-e`.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod sparse;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{self, Path};
+
+pub use sparse::missing_gitignore;
 
 use super::operand::{self, NotLiteral};
 
@@ -141,18 +145,52 @@ impl<'a> Arrangement<'a> {
     }
 }
 
-/// Whether `publicly_tracked`, the caller's listing, names an entry at or below none of
-/// `entered`, the region paths at which `lstat` found a directory or a symbolic link, by
-/// its bytes: one that may lie under one of them through the ASCII case of its letters
-/// alone. Git enters a directory under which the index holds a path, in any spelling, and
-/// everything below a directory kept out is ignored (S4, S18). Which spared path such an
-/// entry lies under cannot be told without folding case, which is Git's alone (R9), so
-/// the caller keeps no directory out at all while one stands (`Holds/G16`). An ancestor
-/// holding a `.git` entry covers nothing here, though the listing is asked about it: what
-/// the index holds under it can reach a directory below it in another spelling.
-pub fn case_reached(entered: &BTreeSet<Vec<u8>>, publicly_tracked: &BTreeSet<Vec<u8>>) -> bool {
+#[derive(Clone, Copy)]
+enum Spelling<'a> {
+    One(&'a [u8]),
+    Multiple,
+}
+
+/// Whether `publicly_tracked`, the caller's listing, names a case-reached entry
+/// (`Holds/G16`, R9): one at or below none of `entered` by bytes, or at or below one of
+/// `entered` or `nested` without regard to ASCII case and not by bytes. Git enters a
+/// directory under which the index holds a path, in any spelling under `core.ignoreCase`,
+/// and everything below a directory kept out is ignored (S4, S18). An ancestor holding a
+/// `.git` entry covers nothing in the first check, though the listing is asked about it:
+/// what the index holds under it can reach a directory below it in another spelling.
+pub fn case_reached(
+    entered: &BTreeSet<Vec<u8>>,
+    nested: &BTreeSet<Vec<u8>>,
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+) -> bool {
+    if publicly_tracked.is_empty() {
+        return false;
+    }
+    let mut targets: HashMap<Vec<u8>, Spelling<'_>> = HashMap::new();
+    for path in entered.iter().chain(nested.iter()) {
+        targets
+            .entry(path.to_ascii_lowercase())
+            .and_modify(|seen| {
+                if let Spelling::One(existing) = *seen
+                    && existing != path.as_slice()
+                {
+                    *seen = Spelling::Multiple;
+                }
+            })
+            .or_insert(Spelling::One(path.as_slice()));
+    }
     publicly_tracked.iter().any(|entry| {
-        !entered.contains(entry) && !operand::ancestors(entry).any(|above| entered.contains(above))
+        if !operand::at_or_below_any(entry, entered) {
+            return true;
+        }
+        let lower = entry.to_ascii_lowercase();
+        std::iter::once(lower.as_slice())
+            .chain(operand::ancestors(&lower))
+            .any(|prefix_lower| match targets.get(prefix_lower) {
+                Some(Spelling::Multiple) => true,
+                Some(Spelling::One(orig)) => *orig != &entry[..prefix_lower.len()],
+                None => false,
+            })
     })
 }
 
@@ -287,29 +325,35 @@ pub fn ancestors(spared: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
         .collect()
 }
 
-/// Splits `askable` ancestors into `(without_tracked, with_tracked)` against
-/// `publicly_tracked` (paths in the user's index, compared by exact bytes as Git's
-/// `check-ignore` looks up index entries). Ancestors with no tracked path at, below, or
-/// above them are asked via indexed `check-ignore` so sparse-excluded `.gitignore` rules
-/// apply; ancestors at or below an index entry (e.g. a submodule gitlink, which indexed
-/// `check-ignore` refuses with exit 128) or above one (which indexed `check-ignore` skips)
-/// are asked via `check-ignore --no-index` (`Holds/G16`).
+/// Whether `path` (root-relative, `/` separating components) holds a byte that indexed
+/// `git check-ignore` matches as a pathspec pattern or escape (`*`, `?`, `[`, or `\`)
+/// against index entries before consulting ignore rules (`Holds/G16`, S5).
+fn has_pathspec_byte(path: &[u8]) -> bool {
+    operand::holds_a_pattern_byte(path) || path.contains(&b'\\')
+}
+
+/// Splits `askable` ancestors into `(indexed, no_index)` against `publicly_tracked`
+/// (paths in the user's index, compared by exact bytes as Git's `check-ignore` looks up
+/// index entries). Ancestors holding `*`, `?`, `[`, or `\` or lying at, above, or below an
+/// index entry are asked via `check-ignore --no-index`; every other ancestor is asked via
+/// indexed `check-ignore` so sparse-excluded `.gitignore` rules apply (`Holds/G16`, S5).
 pub fn split_ancestors<'a>(
     askable: &'a [Vec<u8>],
     publicly_tracked: &BTreeSet<Vec<u8>>,
 ) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
-    let mut without_tracked = Vec::new();
-    let mut with_tracked = Vec::new();
+    let mut indexed = Vec::new();
+    let mut no_index = Vec::new();
     for ancestor in askable {
-        let tracked = operand::any_at_or_below(publicly_tracked, ancestor)
+        let use_no_index = has_pathspec_byte(ancestor)
+            || operand::any_at_or_below(publicly_tracked, ancestor)
             || operand::ancestors(ancestor).any(|above| publicly_tracked.contains(above));
-        if tracked {
-            with_tracked.push(ancestor.as_slice());
+        if use_no_index {
+            no_index.push(ancestor.as_slice());
         } else {
-            without_tracked.push(ancestor.as_slice());
+            indexed.push(ancestor.as_slice());
         }
     }
-    (without_tracked, with_tracked)
+    (indexed, no_index)
 }
 
 /// Under `-x` without `-X`, `-e`, or a non-literal pathspec, the cleaned root-relative
@@ -363,31 +407,6 @@ pub fn spare_indexed_ancestors(
         }
     }
     collapsed
-}
-
-/// Under `-X` without `-x`, finds the first `with_tracked` ancestor and the outermost
-/// tracked `.gitignore` absent on disk above it (at the root, when
-/// `root_gitignore_missing` is true, or at `<dir>/.gitignore` for a proper ancestor
-/// directory below the root where `publicly_tracked` holds `<dir>/.gitignore` by exact
-/// bytes and `present` finds nothing on disk) (`Holds/G16`, S4).
-pub fn missing_gitignore<'a>(
-    with_tracked: &[&'a [u8]],
-    publicly_tracked: &BTreeSet<Vec<u8>>,
-    root_gitignore_missing: bool,
-    mut present: impl FnMut(&[u8]) -> bool,
-) -> Option<(&'a [u8], Vec<u8>)> {
-    for &ancestor in with_tracked {
-        if root_gitignore_missing {
-            return Some((ancestor, b".gitignore".to_vec()));
-        }
-        for directory in operand::ancestors(ancestor) {
-            let ignore = [directory, b"/.gitignore"].concat();
-            if publicly_tracked.contains(&ignore) && !present(&ignore) {
-                return Some((ancestor, ignore));
-            }
-        }
-    }
-    None
 }
 
 /// The `-e` patterns for `spared`, in order, each with the root-relative path its rule is
