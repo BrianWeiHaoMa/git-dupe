@@ -86,8 +86,10 @@ fn the_readme_stays_within_120_lines_and_teaches_root_wide_restore() {
     for phrase in [
         "`git dupe status -s`",
         "`git ls-files`",
-        "`git dupe restore -- <paths>`",
+        "`git status -s -uall --ignored`",
+        "quoted `git dupe restore -- <paths>`",
         "`--literal-pathspecs`",
+        "`\\` on Linux/macOS",
         "reserve `git dupe restore :/`",
         "surviving unstaged edits",
         "`git dupe show HEAD:<path>` or `:<path>`",

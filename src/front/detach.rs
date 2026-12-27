@@ -154,8 +154,10 @@ fn refuse(not_detached: NotDetached) -> Outcome {
 /// The refusal while a stopped private rebase holds an unapplied autostash (G3).
 fn pending_rebase_autostash_line() -> &'static [u8] {
     b"the private repository has an unapplied rebase autostash, which detaching would \
-      lose; finish or end the rebase with 'git dupe rebase --continue', \
-      'git dupe rebase --abort', or 'git dupe rebase --quit', or run \
+      lose; run 'git dupe rebase --quit' to preserve any distinct staged version in \
+      'git dupe stash list' (leaving the working tree, conflicts, and detached HEAD as \
+      they stand), or finish or abort the rebase with 'git dupe rebase --continue' or \
+      'git dupe rebase --abort' when none needs keeping, or run \
       'git dupe detach --force' to remove it with the private repository"
 }
 
@@ -163,9 +165,11 @@ fn pending_rebase_autostash_line() -> &'static [u8] {
 fn pending_merge_autostash_line(merge_standing: bool) -> &'static [u8] {
     if merge_standing {
         b"the private repository has an unapplied merge autostash, which detaching would \
-          lose; finish, abort, or quit the merge with 'git dupe commit', \
-          'git dupe merge --abort', or 'git dupe merge --quit', or run \
-          'git dupe detach --force' to remove it with the private repository"
+          lose; run 'git dupe merge --quit' to preserve any distinct staged version in \
+          'git dupe stash list' (leaving the working tree and any conflicts as they stand), \
+          or finish or abort the merge with 'git dupe commit' or 'git dupe merge --abort' \
+          when none needs keeping, or run 'git dupe detach --force' to remove it with the \
+          private repository"
     } else {
         b"the private repository has an unapplied merge autostash, which detaching would \
           lose; save it as a stash entry with 'git dupe merge --quit', or run \
@@ -354,9 +358,12 @@ mod tests {
         assert!(!rebase.contains(&b'\n'));
         for part in [
             &b"unapplied rebase autostash"[..],
+            b"'git dupe rebase --quit'",
+            b"preserve any distinct staged version",
+            b"'git dupe stash list'",
+            b"detached HEAD",
             b"'git dupe rebase --continue'",
             b"'git dupe rebase --abort'",
-            b"'git dupe rebase --quit'",
             b"'git dupe detach --force'",
         ] {
             assert!(
@@ -366,13 +373,23 @@ mod tests {
                 String::from_utf8_lossy(rebase)
             );
         }
+        let rebase_str = std::str::from_utf8(rebase).unwrap();
+        assert!(
+            rebase_str.find("'git dupe rebase --quit'").unwrap()
+                < rebase_str.find("'git dupe rebase --continue'").unwrap(),
+            "rebase --quit should precede finish/abort: {rebase_str}"
+        );
+
         let merge_with_head = pending_merge_autostash_line(true);
         assert!(!merge_with_head.contains(&b'\n'));
         for part in [
             &b"unapplied merge autostash"[..],
+            b"'git dupe merge --quit'",
+            b"preserve any distinct staged version",
+            b"'git dupe stash list'",
+            b"conflicts",
             b"'git dupe commit'",
             b"'git dupe merge --abort'",
-            b"'git dupe merge --quit'",
             b"'git dupe detach --force'",
         ] {
             assert!(
@@ -384,6 +401,12 @@ mod tests {
                 String::from_utf8_lossy(merge_with_head)
             );
         }
+        let merge_str = std::str::from_utf8(merge_with_head).unwrap();
+        assert!(
+            merge_str.find("'git dupe merge --quit'").unwrap()
+                < merge_str.find("'git dupe commit'").unwrap(),
+            "merge --quit should precede finish/abort: {merge_str}"
+        );
         let merge_without_head = pending_merge_autostash_line(false);
         assert!(!merge_without_head.contains(&b'\n'));
         for part in [

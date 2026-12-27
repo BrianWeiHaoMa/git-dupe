@@ -26,9 +26,14 @@ fn published_docs_carry_the_literal_recipes() {
     let how = collapse_whitespace(&read_doc("docs/how-it-works.md"));
     for phrase in [
         "`git dupe status --short`",
-        "`git ls-files`",
+        "`git ls-files` and `git status --short -uall --ignored`",
+        "confirm on disk that nothing stands at the missing path and each parent is a directory",
+        "`GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset",
         "`git dupe restore -- <paths>`",
         "`git --literal-pathspecs dupe restore -- <paths>`",
+        "`\\` on Linux/macOS",
+        "`git --no-literal-pathspecs dupe restore -- ':(top,literal)<path>'`",
+        "leading `!` or `^` is exclude magic",
         "`git dupe restore :/`",
         "within any private sparse-checkout set",
         "surviving unstaged edits",
@@ -50,18 +55,27 @@ fn published_docs_carry_the_literal_recipes() {
         "`git dupe merge refs/heads/agent`",
         "for working-tree files refuses only when public `git status` reports a path",
         "status.showUntrackedFiles=no",
-        "First handle any paused private merge or rebase: run `git dupe merge --quit` or `git dupe rebase --quit` to move a pending autostash into `git dupe stash list` with any distinct staged index version intact",
+        "First handle any paused private merge or rebase (a pending autostash does not appear in `git dupe stash list`).",
+        "When no distinct staged autostash version needs preserving, resolve any conflicts and finish (`git dupe commit`, with `--allow-empty` for an empty squash holding a pending autostash, or `git dupe rebase --continue`, or `--skip` for an empty patch you want to omit) or abort (`git dupe merge --abort` while a merge stands, or `git dupe rebase --abort`); check for and resolve conflicts if reapplying the autostash conflicts.",
+        "To keep a pending autostash's distinct staged version intact in `git dupe stash list`",
+        "run `git dupe merge --quit` or `git dupe rebase --quit` instead",
+        "removes the merge or rebase state (so `--abort` no longer works), leaves the index and working tree as they stand (including any `UU` conflicts, which must be resolved with `git dupe add`/`rm` before committing or popping stashes; if abandoning the index result with `git dupe reset --merge`, save wanted edits and staged resolutions from the pause first, and resolve remaining conflicts if `reset --merge` refuses over unstaged edits), and for rebase leaves `HEAD` detached",
+        "`git dupe branch <name> HEAD` before `git dupe switch <branch>`",
         "lists what no commit holds under the hidden paths",
         "commit any wanted staged index version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry keeps both versions as separate commits)",
         "after adopting a directory repeat `git dupe status --short -uall`",
         "`git dupe add -f -- <path>`",
         "`git --literal-pathspecs dupe git add -f -- <path>`",
         "which ordinary branch pushes omit",
-        "repeat `git dupe stash pop --index`",
-        "`stash@{0}^2` for staged and `stash@{0}` for working",
+        "`git dupe stash show --only-untracked --name-only 'stash@{0}'`",
+        "Repeat `git dupe stash pop --index`",
+        "`stash@{0}^2` for staged, `stash@{0}` for working, and `stash@{0}^3` when present for untracked/ignored files",
         "`git dupe stash drop`",
-        "`git dupe diff --quiet stash@{0}^1 stash@{0}^2`",
-        "check `git dupe status --short -uall` for any restored untracked or ignored files",
+        "save wanted edits, clear any partial application, and run `git dupe stash pop --no-index`",
+        "`git dupe diff --name-only --exit-code 'stash@{0}^1' 'stash@{0}^2' --`",
+        "`git dupe diff --name-only --exit-code 'stash@{0}^2' 'stash@{0}' --` prints nothing and exits 0",
+        "check `git dupe status --short -uall` and the path list recorded before popping (since `git dupe status` is confined to hidden paths) for any restored untracked (`??`) or ignored (`!!`) files",
+        "stage wanted ones with `git dupe add -- <path>` (`-f` for `!!`, or the `--literal-pathspecs` form above for metacharacter names) and commit them",
         "`git dupe commit -a` where unstaged tracked changes remain",
         "until `git dupe stash list` is empty",
         "public `git status --short -uall`",
@@ -71,10 +85,13 @@ fn published_docs_carry_the_literal_recipes() {
         "only after the move succeeds",
         "where `git dupe hide` refuses the new name, stop there: nothing has moved.",
         "inspect `git dupe status --short` first",
-        "public `git ls-files` and `git status` from the root",
+        "public `git ls-files` and `git status --short -uall --ignored` from the root",
+        "confirm on disk that nothing stands at the missing path and each existing parent is a directory",
+        "shell-quoting each actual filename (`git dupe status --short` uses display quoting) with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset",
         "`git dupe restore -- <paths>`",
+        "`\\` on Linux/macOS",
         "`git --literal-pathspecs dupe restore -- <paths>`",
-        "`git dupe restore -- ':(top,literal)<path>'`",
+        "`git --no-literal-pathspecs dupe restore -- ':(top,literal)<path>'` from any directory (not unguarded `:/<path>`, where Git also parses leading `!` or `^` as exclude magic and matches wildcards)",
         "surviving unstaged edits after a partial clean",
         "Reserve `git dupe restore :/`",
         "within any private sparse-checkout set",
@@ -95,6 +112,14 @@ fn published_docs_carry_the_literal_recipes() {
     assert!(
         !questions.contains("no push sends"),
         "docs/questions.md still claims unconditionally that no push sends stashes"
+    );
+    assert!(
+        !questions.contains("diff --quiet"),
+        "docs/questions.md still recommends silent diff --quiet without exit-status output"
+    );
+    assert!(
+        !questions.contains("or `:/<path>`"),
+        "docs/questions.md still recommends unguarded :/<path> from a subdirectory"
     );
 
     let use_cases = collapse_whitespace(&read_doc("docs/use-cases.md"));

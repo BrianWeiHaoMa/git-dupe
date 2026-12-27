@@ -21,11 +21,23 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   also omits untracked files when public `status.showUntrackedFiles=no` is set): your
   private files are ignored files to the project's Git, which removes them without asking.
   In that worktree, in this order, as the manual page's WORKTREES section gives it:
-  First handle any paused private merge or rebase: run `git dupe merge --quit` or
-  `git dupe rebase --quit` to move a pending autostash into `git dupe stash list` with any
-  distinct staged index version intact (finishing or aborting reapplies an autostash
-  without `--index`, which drops a distinct staged version; a pending autostash does not
-  appear in `git dupe stash list`).
+  First handle any paused private merge or rebase (a pending autostash does not appear in
+  `git dupe stash list`). When no distinct staged autostash version needs preserving,
+  resolve any conflicts and finish (`git dupe commit`, with `--allow-empty` for an empty
+  squash holding a pending autostash, or `git dupe rebase --continue`, or `--skip` for an
+  empty patch you want to omit) or abort (`git dupe merge --abort` while a merge stands,
+  or `git dupe rebase --abort`); check for and resolve conflicts if reapplying the
+  autostash conflicts. To keep a pending autostash's distinct staged version intact in
+  `git dupe stash list` (finishing or aborting reapplies an autostash without `--index`,
+  dropping it), run `git dupe merge --quit` or `git dupe rebase --quit` instead — note
+  that `--quit` removes the merge or rebase state (so `--abort` no longer works), leaves
+  the index and working tree as they stand (including any `UU` conflicts, which must be
+  resolved with `git dupe add`/`rm` before committing or popping stashes; if abandoning
+  the index result with `git dupe reset --merge`, save wanted edits and staged resolutions
+  from the pause first, and resolve remaining conflicts if `reset --merge` refuses over
+  unstaged edits), and for rebase leaves `HEAD` detached (keep wanted replayed commits by
+  staying on detached `HEAD` to push below or running `git dupe branch <name> HEAD` before
+  `git dupe switch <branch>`).
   Then `git dupe status --short -uall` lists what no commit holds under the hidden paths,
   `??` an untracked file and `!!` one the project ignores: commit any wanted staged index
   version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry
@@ -40,16 +52,25 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   `git --literal-pathspecs dupe git add -f -- <path>` for a confirmed private file holding
   `*`, `?`, `[`, or leading `:`), and commit. `git dupe stash list` shows the stash
   entries, which ordinary branch pushes omit (an explicit refspec such as
-  `stash@{0}:refs/heads/<name>` can back one up, or save them here): repeat
+  `stash@{0}:refs/heads/<name>` backs up the whole entry, or save them here). Before each
+  pop, record any untracked or ignored paths from `-u` or `-a` with
+  `git dupe stash show --only-untracked --name-only 'stash@{0}'`. Repeat
   `git dupe stash pop --index` (which restores what was staged; if `pop` fails, Git keeps
-  the entry: stop, recover or back up both snapshots from the retained stash —
-  `stash@{0}^2` for staged and `stash@{0}` for working — before `git dupe stash drop`, and
-  retry without `--index` only after confirming the retained stash holds no distinct
-  staged version via `git dupe diff --quiet stash@{0}^1 stash@{0}^2` or
-  `git dupe diff --quiet stash@{0}^2 stash@{0}`). After each pop, commit staged changes
-  first, check `git dupe status --short -uall` for any restored untracked or ignored files
-  (as from `git dupe git stash -u`), and run `git dupe commit -a` where unstaged tracked
-  changes remain, until `git dupe stash list` is empty.
+  the entry: stop, inspect for any partial application, and back up the whole entry or
+  recover all its snapshots — `stash@{0}^2` for staged, `stash@{0}` for working, and
+  `stash@{0}^3` when present for untracked/ignored files — before `git dupe stash drop`;
+  to retry after an index-restore failure, save wanted edits, clear any partial
+  application, and run `git dupe stash pop --no-index` only after confirming the retained
+  stash holds no distinct staged version because either
+  `git dupe diff --name-only --exit-code 'stash@{0}^1' 'stash@{0}^2' --` or
+  `git dupe diff --name-only --exit-code 'stash@{0}^2' 'stash@{0}' --` prints nothing and
+  exits 0). After each pop, commit any staged changes first, check
+  `git dupe status --short -uall` and the path list recorded before popping (since
+  `git dupe status` is confined to hidden paths) for any restored untracked (`??`) or
+  ignored (`!!`) files, stage wanted ones with `git dupe add -- <path>` (`-f` for `!!`, or
+  the `--literal-pathspecs` form above for metacharacter names) and commit them, and run
+  `git dupe commit -a` where unstaged tracked changes remain, until `git dupe stash list`
+  is empty.
   `git dupe fetch --all --prune`, then
   `git dupe log HEAD --branches --tags --not --remotes`, lists the commits no
   remote-tracking branch holds: `git dupe push origin <branch>` sends a branch, and
@@ -100,18 +121,21 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   move the path or change the rule.
 - **I ran plain `git clean -x` or `git stash -a` by habit?** Plain `git` is not guarded,
   so it removes private files as ignored files. After `git clean -x`, inspect
-  `git dupe status --short` first, check for tracked-by-both warnings, and check public
-  `git ls-files` and `git status` from the root for any project path at, above (a project
-  file standing where a private parent directory goes draws no git-dupe warning), or below
-  a missing path. Then restore only confirmed missing paths by name with
-  `git dupe restore -- <paths>` from the root (or `:/<path>` from a subdirectory; if any
-  name holds `*`, `?`, `[`, or starts with `:`, use
-  `git --literal-pathspecs dupe restore -- <paths>` from the root or
-  `git dupe restore -- ':(top,literal)<path>'` from a subdirectory so Git does not match
-  surviving siblings as pathspec patterns) so you do not overwrite surviving unstaged
-  edits after a partial clean (such as `git clean -fx` without `-d` or a path-limited
-  clean) or any project file (see the next question). Reserve `git dupe restore :/` (from
-  the root or any subdirectory) for intentionally resetting every privately tracked file
+  `git dupe status --short` first, check for tracked-by-both warnings, check public
+  `git ls-files` and `git status --short -uall --ignored` from the root for any project
+  path at, above (a project file standing where a private parent directory goes draws no
+  git-dupe warning), or below a missing path, and confirm on disk that nothing stands at
+  the missing path and each existing parent is a directory. Then restore only confirmed
+  missing paths by name, shell-quoting each actual filename (`git dupe status --short`
+  uses display quoting) with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and
+  `GIT_NOGLOB_PATHSPECS` unset: use `git dupe restore -- <paths>` from the root (or
+  `git --literal-pathspecs dupe restore -- <paths>` if any name holds `*`, `?`, `[`, `\`
+  on Linux/macOS, or starts with `:`, so Git does not match surviving siblings or read
+  pathspec magic), or `git --no-literal-pathspecs dupe restore -- ':(top,literal)<path>'`
+  from any directory (not unguarded `:/<path>`, where Git also parses leading `!` or `^`
+  as exclude magic and matches wildcards), so you do not overwrite surviving unstaged edits after a partial clean (such
+  as `git clean -fx` without `-d` or a path-limited clean) or any project file (see the
+  next question). Reserve `git dupe restore :/` (from the root or any subdirectory) for intentionally resetting every privately tracked file
   (within any private sparse-checkout set) as last staged (edits never staged are gone).
   After `git stash -a`, the project's stash still holds the removed files, including edits
   never staged (`git stash list`, and `git show "stash@{<n>}^3:<path>"` or

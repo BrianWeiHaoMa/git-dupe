@@ -147,9 +147,11 @@ fn pending_merge_autostash_refuses_detach_under_files_and_reftable_until_cleared
             &quit_case,
             &[
                 b"unapplied merge autostash",
+                b"'git dupe merge --quit'",
+                b"preserve any distinct staged version",
+                b"'git dupe stash list'",
                 b"'git dupe commit'",
                 b"'git dupe merge --abort'",
-                b"'git dupe merge --quit'",
             ],
         );
         // `merge --quit` moves the pending autostash into a normal stash entry: refusal
@@ -256,9 +258,11 @@ fn pending_merge_autostash_refuses_detach_under_files_and_reftable_until_cleared
                 &reftable,
                 &[
                     b"unapplied merge autostash",
+                    b"'git dupe merge --quit'",
+                    b"preserve any distinct staged version",
+                    b"'git dupe stash list'",
                     b"'git dupe commit'",
                     b"'git dupe merge --abort'",
-                    b"'git dupe merge --quit'",
                 ],
             );
             dupe_succeeds(s, &reftable.root, &["merge", "--abort"]);
@@ -294,9 +298,11 @@ fn pending_rebase_autostash_refuses_detach_for_merge_and_apply_backends() {
             &merge_backend,
             &[
                 b"unapplied rebase autostash",
+                b"'git dupe rebase --quit'",
+                b"preserve any distinct staged version",
+                b"'git dupe stash list'",
                 b"'git dupe rebase --continue'",
                 b"'git dupe rebase --abort'",
-                b"'git dupe rebase --quit'",
             ],
         );
         // `--quit` moves the autostash into normal `refs/stash` checking.
@@ -337,9 +343,11 @@ fn pending_rebase_autostash_refuses_detach_for_merge_and_apply_backends() {
             &apply_backend,
             &[
                 b"unapplied rebase autostash",
+                b"'git dupe rebase --quit'",
+                b"preserve any distinct staged version",
+                b"'git dupe stash list'",
                 b"'git dupe rebase --continue'",
                 b"'git dupe rebase --abort'",
-                b"'git dupe rebase --quit'",
             ],
         );
         // `--abort` restores the edit and clears the pending-autostash refusal.
@@ -411,5 +419,69 @@ fn indeterminate_autostash_state_refuses_detach_as_unreadable_while_force_detach
                 .changed_in(&Tree::working(&rebase_bad.root))
                 .is_empty()
         );
+    });
+}
+
+#[test]
+fn split_stage_pending_autostash_quit_remedy_preserves_both_blobs_across_detach() {
+    under_each_release(|s| {
+        for (kind, quit_cmd) in [
+            ("merge", &b"'git dupe merge --quit'"[..]),
+            ("rebase", &b"'git dupe rebase --quit'"[..]),
+        ] {
+            let transfer = divergent_pushed(s, &format!("split-{kind}"));
+            let root = &transfer.root;
+            write(root, "notes/a.md", b"staged-B\n");
+            private_add(s, root, "notes/a.md");
+            write(root, "notes/a.md", b"working-C\n");
+            if kind == "merge" {
+                let args = [
+                    "merge",
+                    "-q",
+                    "--no-commit",
+                    "--autostash",
+                    "-Xours",
+                    "side",
+                ];
+                dupe_succeeds(s, root, &args);
+            } else {
+                let args = ["dupe", "rebase", "--autostash", "--exec", "false", "HEAD^"];
+                assert_eq!(s.git(args).from(root).run().end, End::Code(1));
+            }
+            assert_clean_status(s, root);
+            assert_refused_unchanged(
+                s,
+                &transfer,
+                &[
+                    quit_cmd,
+                    b"preserve any distinct staged version",
+                    b"'git dupe stash list'",
+                ],
+            );
+
+            // Following the printed `--quit` -> `stash pop --index` -> two commits -> push
+            // remedy preserves both `staged-B` and `working-C` in the remote across `detach`.
+            dupe_succeeds(s, root, &[kind, "--quit"]);
+            if kind == "rebase" {
+                dupe_succeeds(s, root, &["switch", "-q", "main"]);
+            }
+            dupe_succeeds(s, root, &["stash", "pop", "-q", "--index"]);
+            dupe_succeeds(s, root, &["commit", "-q", "-m", "saved staged B"]);
+            dupe_succeeds(s, root, &["commit", "-q", "-a", "-m", "saved working C"]);
+            dupe_succeeds(s, root, &["push", "-q", "origin", "main"]);
+            dupe_succeeds(s, root, &["detach"]);
+            detached(root);
+
+            for (rev, want) in [
+                ("refs/heads/main^:notes/a.md", &b"staged-B\n"[..]),
+                ("refs/heads/main:notes/a.md", b"working-C\n"),
+            ] {
+                let got = s
+                    .git(["show", rev])
+                    .from(&transfer.private_remote)
+                    .succeeds();
+                assert_eq!(got.stdout, want, "{kind} {rev}");
+            }
+        }
     });
 }

@@ -78,11 +78,11 @@ the project's `.gitignore` ignores is added with `-f`, as `git add` adds one.
 - **Plain `git` is not guarded.** To the project's Git your files are ignored files:
   `git clean -x` deletes them, `git stash -a` stashes them, `git add -f` makes them
   public, and a public pull or checkout that brings a file to their path overwrites yours.
-  Commit first: inspect `git dupe status -s` and public overlaps (`git ls-files`), then
-  restore missing paths with `git dupe restore -- <paths>` (`--literal-pathspecs` before
-  `dupe` if a name holds `*`, `?`, `[`, or `:`); reserve `git dupe restore :/` for full
+  Commit first: inspect `git dupe status -s`, `git ls-files`, and `git status -s -uall --ignored`;
+  restore missing paths with quoted `git dupe restore -- <paths>` (`--literal-pathspecs` before
+  `dupe` for `*`, `?`, `[`, `\` on Linux/macOS, or `:`); reserve `git dupe restore :/` for full
   resets to staged (within any sparse checkout; it overwrites surviving unstaged edits and
-  overlapping project files, where `git dupe show HEAD:<path>` or `:<path>` reads yours).
+  project files, where `git dupe show HEAD:<path>` or `:<path>` reads yours).
   `npm pack` and Docker never read `.git/info/exclude` ([Limits](docs/how-it-works.md#limits)).
 - **Each worktree on its own.** A linked worktree is attached by its own `git dupe init`
   or `git dupe clone`, and `git worktree remove` and `git worktree prune` delete its

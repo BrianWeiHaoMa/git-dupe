@@ -1,9 +1,10 @@
 //! Recovery after plain `git clean -fx` (without `-d`) or a path-limited plain `git clean`:
 //! inspecting `git dupe status --short`, checking for public-overlap warnings, and restoring
-//! only confirmed missing paths by name (`git dupe restore -- <paths>` from the root, or
-//! `:/<path>` from a subdirectory) brings back deleted private files while preserving
-//! surviving unstaged edits and project files at tracked-by-both paths, whereas
-//! `git dupe restore :/` resets every privately tracked file as last staged (G24, F10).
+//! only confirmed missing paths by name (`git dupe restore -- <paths>` from the root, using
+//! `--literal-pathspecs` for metacharacter names, or `:(top,literal)<path>` from a
+//! subdirectory) brings back deleted private files while preserving surviving unstaged edits
+//! and project files at tracked-by-both paths, whereas `git dupe restore :/` resets every
+//! privately tracked file as last staged (G24, F10).
 
 use std::fs;
 
@@ -57,19 +58,24 @@ fn partial_clean_named_restore_recovers_missing_files_and_preserves_unstaged_edi
             [&b"/.gitdupe"[..], b"/AGENTS.md", b"/notes"]
         );
 
-        // From a subdirectory, `:/<path>` restores confirmed missing root paths while
-        // preserving `notes/plan`'s unstaged edit too.
-        s.git(["clean", "-fx"]).from(&root).succeeds();
-        assert!(fs::symlink_metadata(root.join(".gitdupe")).is_err());
-        assert!(fs::symlink_metadata(root.join("AGENTS.md")).is_err());
+        // From a subdirectory, verify both the documented `:(top,literal)<path>` form and
+        // ordinary short `:/<path>` on non-magic names preserve `notes/plan`'s edit.
         let nested = root.join("notes");
-        dupe_succeeds(s, &nested, &["restore", "--", ":/.gitdupe", ":/AGENTS.md"]);
-        assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"notes\n");
-        assert_eq!(fs::read(root.join("AGENTS.md")).unwrap(), b"agent rules\n");
-        assert_eq!(
-            fs::read(root.join("notes/plan")).unwrap(),
-            b"surviving unstaged edit\n"
-        );
+        for paths in [
+            [":/.gitdupe", ":/AGENTS.md"],
+            [":(top,literal).gitdupe", ":(top,literal)AGENTS.md"],
+        ] {
+            s.git(["clean", "-fx"]).from(&root).succeeds();
+            assert!(fs::symlink_metadata(root.join(".gitdupe")).is_err());
+            assert!(fs::symlink_metadata(root.join("AGENTS.md")).is_err());
+            dupe_succeeds(s, &nested, &["restore", "--", paths[0], paths[1]]);
+            assert_eq!(fs::read(root.join(".gitdupe")).unwrap(), b"notes\n");
+            assert_eq!(fs::read(root.join("AGENTS.md")).unwrap(), b"agent rules\n");
+            assert_eq!(
+                fs::read(root.join("notes/plan")).unwrap(),
+                b"surviving unstaged edit\n"
+            );
+        }
 
         // Path-limited plain `git clean -fx -- AGENTS.md` leaves `.gitdupe` and `notes/plan`
         // standing; restoring only `AGENTS.md` preserves `notes/plan`'s edit.
@@ -331,5 +337,136 @@ fn partial_clean_public_file_obstructing_parent_is_caught_by_public_ls_files() {
             dupe_succeeds(s, &root, &["show", ":notes/plan"]).stdout,
             b"private staged plan\n"
         );
+    });
+}
+
+#[test]
+fn partial_clean_literal_restore_handles_leading_bang_and_caret() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("bang-caret");
+        s.attached_project(&root);
+        write(&root, "notes/plan", b"committed plan\n");
+        write(&root, "!bang", b"committed bang\n");
+        write(&root, "^caret", b"committed caret\n");
+        dupe_succeeds(s, &root, &["add", "notes/", "!bang", "^caret"]);
+        private_commit(s, &root);
+
+        // From a subdirectory, `--no-literal-pathspecs dupe restore -- ':(top,literal)<path>'`
+        // restores `!bang` and `^caret` even when `GIT_LITERAL_PATHSPECS=1` is set, without
+        // parsing `:/!` or `:/^` as exclude magic and without overwriting `notes/plan`.
+        write(&root, "notes/plan", b"surviving edit\n");
+        fs::remove_file(root.join("!bang")).unwrap();
+        fs::remove_file(root.join("^caret")).unwrap();
+        let nested = root.join("notes");
+        s.git([
+            "--no-literal-pathspecs",
+            "dupe",
+            "restore",
+            "--",
+            ":(top,literal)!bang",
+            ":(top,literal)^caret",
+        ])
+        .variable("GIT_LITERAL_PATHSPECS", "1")
+        .from(&nested)
+        .succeeds();
+        assert_eq!(fs::read(root.join("!bang")).unwrap(), b"committed bang\n");
+        assert_eq!(fs::read(root.join("^caret")).unwrap(), b"committed caret\n");
+        assert_eq!(
+            fs::read(root.join("notes/plan")).unwrap(),
+            b"surviving edit\n"
+        );
+
+        // Confirm why unguarded `:/<path>` is unsafe from a subdirectory: `:/!bang` and
+        // `:/^caret` parse as `top`+`exclude` magic and revert `notes/plan`.
+        for unsafe_arg in [":/!bang", ":/^caret"] {
+            write(&root, "notes/plan", b"surviving edit\n");
+            dupe_succeeds(s, &nested, &["restore", "--", unsafe_arg]);
+            assert_eq!(
+                fs::read(root.join("notes/plan")).unwrap(),
+                b"committed plan\n",
+                "{unsafe_arg} unexpectedly spared notes/plan"
+            );
+        }
+    });
+}
+
+#[test]
+fn partial_clean_literal_restore_handles_backslash_and_ignored_parent_check() {
+    under_each_release(|s| {
+        without_maintenance(s);
+        let root = s.dir().join("backslash-and-ignored");
+        s.attached_project(&root);
+        let mut ignore = fs::read(root.join(".gitignore")).unwrap_or_default();
+        ignore.extend_from_slice(b"blocked\n");
+        write(&root, ".gitignore", &ignore);
+        s.git(["add", ".gitignore"]).from(&root).succeeds();
+        s.commit_public(&root);
+
+        // An ignored project file obstructing a private parent is caught by
+        // `git status --short -uall --ignored` where plain `git status` omits it.
+        write(&root, "blocked/plan", b"private plan\n");
+        private_add(s, &root, "blocked/plan");
+        private_commit(s, &root);
+        fs::remove_dir_all(root.join("blocked")).unwrap();
+        write(&root, "blocked", b"ignored project file\n");
+        assert!(public_status(s, &root).is_empty());
+        let with_ignored = s
+            .git(["status", "--short", "-uall", "--ignored"])
+            .from(&root)
+            .succeeds();
+        assert!(
+            holds(&with_ignored.stdout, b"!! blocked\n"),
+            "{with_ignored:?}"
+        );
+
+        // On platforms accepting `\` in filenames (Linux/macOS), `--literal-pathspecs` from
+        // the root and `--no-literal-pathspecs` + `:(top,literal)` from a subdirectory
+        // restore `notes/a\b` without overwriting a surviving unstaged edit in `notes/ab`.
+        write(&root, "notes/ab", b"committed ab\n");
+        dupe_succeeds(s, &root, &["add", "notes/"]);
+        private_commit(s, &root);
+        let nested = root.join("notes");
+        if name_accepted(
+            &nested,
+            b"a\\b",
+            "partial_clean_recovery: literal filename holding `\\`",
+        ) {
+            write(&root, "notes/a\\b", b"committed backslash\n");
+            dupe_succeeds(s, &root, &["add", "--", "notes/a\\b"]);
+            private_commit(s, &root);
+            write(&root, "notes/ab", b"surviving ab edit\n");
+            fs::remove_file(root.join("notes/a\\b")).unwrap();
+            s.git(["--literal-pathspecs", "dupe", "restore", "--", "notes/a\\b"])
+                .from(&root)
+                .succeeds();
+            assert_eq!(
+                fs::read(root.join("notes/a\\b")).unwrap(),
+                b"committed backslash\n"
+            );
+            assert_eq!(
+                fs::read(root.join("notes/ab")).unwrap(),
+                b"surviving ab edit\n"
+            );
+
+            fs::remove_file(root.join("notes/a\\b")).unwrap();
+            s.git([
+                "--no-literal-pathspecs",
+                "dupe",
+                "restore",
+                "--",
+                ":(top,literal)notes/a\\b",
+            ])
+            .from(&nested)
+            .succeeds();
+            assert_eq!(
+                fs::read(root.join("notes/a\\b")).unwrap(),
+                b"committed backslash\n"
+            );
+            assert_eq!(
+                fs::read(root.join("notes/ab")).unwrap(),
+                b"surviving ab edit\n"
+            );
+        }
     });
 }

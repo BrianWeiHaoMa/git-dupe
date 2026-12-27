@@ -19,18 +19,23 @@ git clean -x or an overwriting checkout (after git stash -a, the project's
 stash still holds the files it removed). After a partial clean (such as git
 clean -fx without -d, or a path-limited clean), surviving unstaged edits can
 still stand on disk: run git dupe status --short first, check for tracked-by-both
-warnings and check public git ls-files and git status from the root for any
-project path at, above (a project file standing where a private parent
-directory goes draws no git-dupe warning), or below a missing path, and restore
-only confirmed missing paths by name with git dupe restore -- <paths> from the
-root (or with :/<path> from a subdirectory; if any name holds *, ?, [, or
-starts with :, use git --literal-pathspecs dupe restore -- <paths> from the
-root or git dupe restore -- ':(top,literal)<path>' from a subdirectory so Git
-does not match surviving siblings as pathspec patterns). Reserve git dupe
-restore :/ (from the root or any subdirectory) for intentionally resetting
-every privately tracked file (within any private sparse-checkout set) as last
-staged, because it overwrites surviving unstaged edits too. Commit private work
-before a public pull or checkout, and before git clean -x.
+warnings, check public git ls-files and git status --short -uall --ignored from
+the root for any project path at, above (a project file standing where a private
+parent directory goes draws no git-dupe warning), or below a missing path, and
+confirm on disk that nothing stands at the missing path and each existing parent
+is a directory. Then restore only confirmed missing paths by name, shell-quoting
+each actual filename (git dupe status --short uses display quoting) with
+GIT_ICASE_PATHSPECS, GIT_GLOB_PATHSPECS, and GIT_NOGLOB_PATHSPECS unset: use git
+dupe restore -- <paths> from the root (or git --literal-pathspecs dupe restore
+-- <paths> if any name holds *, ?, [, \ on Linux/macOS, or starts with :, so Git
+does not match surviving siblings or read pathspec magic), or git
+--no-literal-pathspecs dupe restore -- ':(top,literal)<path>' from any directory
+(not unguarded :/<path>, where Git also parses leading ! or ^ as exclude magic
+and matches wildcards). Reserve git dupe restore :/ (from the root or any
+subdirectory) for intentionally resetting every privately tracked file (within
+any private sparse-checkout set) as last staged, because it overwrites surviving
+unstaged edits too. Commit private work before a public pull or checkout, and
+before git clean -x.
 
 At a path both repositories track, or where a project file stands at a private
 directory, the file on disk is the project's, and a public git add stages

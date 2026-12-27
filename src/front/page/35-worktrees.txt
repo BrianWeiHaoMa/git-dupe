@@ -49,12 +49,27 @@ reports a path (which omits ignored files, and also omits untracked files when
 public status.showUntrackedFiles=no is set), and deletes ignored files without
 a word. So before removing a linked worktree, in that worktree:
 
-  1. Handle any paused private merge or rebase first: run git dupe merge
-     --quit or git dupe rebase --quit to move a pending autostash into
-     git dupe stash list with any distinct staged index version intact
-     (finishing or aborting reapplies an autostash without --index, which
-     drops a distinct staged version; a pending autostash does not appear
-     in git dupe stash list).
+  1. Handle any paused private merge or rebase first (a pending autostash
+     does not appear in git dupe stash list). When no distinct staged
+     autostash version needs preserving, resolve any conflicts and finish
+     (git dupe commit, with --allow-empty for an empty squash holding a
+     pending autostash, or git dupe rebase --continue, or --skip for an
+     empty patch you want to omit) or abort (git dupe merge --abort while
+     a merge stands, or git dupe rebase --abort); check for and resolve
+     conflicts if reapplying the autostash conflicts. To keep a pending
+     autostash's distinct staged version intact in git dupe stash list
+     (finishing or aborting reapplies an autostash without --index,
+     dropping it), run git dupe merge --quit or git dupe rebase --quit
+     instead -- note that --quit removes the merge/rebase state (so
+     --abort no longer works), leaves the index and working tree as they
+     stand (including any UU conflicts, which must be resolved with git
+     dupe add/rm before step 2's commit or step 4's stash pop --index; if
+     abandoning the index result with git dupe reset --merge, save wanted
+     edits and staged resolutions from the pause first, and resolve
+     remaining conflicts if reset --merge refuses over unstaged edits),
+     and for rebase leaves HEAD detached (keep wanted replayed commits by
+     staying on detached HEAD for step 5 or running git dupe branch
+     <name> HEAD before git dupe switch <branch>).
   2. git dupe status --short -uall lists what no commit holds under the
      hidden paths: ?? marks an untracked file, !! one the project
      ignores. First commit any wanted staged index version with git dupe
@@ -74,18 +89,28 @@ a word. So before removing a linked worktree, in that worktree:
      or leading :), and run git dupe commit.
   4. git dupe stash list lists the stash entries, which ordinary branch
      pushes omit (an explicit refspec such as
-     stash@{0}:refs/heads/<name> can back one up, or save them here):
-     repeat git dupe stash pop --index (which restores what was staged;
-     if pop fails, Git keeps the entry: stop, recover or back up both
-     snapshots from the retained stash -- stash@{0}^2 for staged and
-     stash@{0} for working -- before git dupe stash drop, and retry
-     without --index only after confirming the retained stash holds no
-     distinct staged version via git dupe diff --quiet stash@{0}^1
-     stash@{0}^2 or git dupe diff --quiet stash@{0}^2 stash@{0}). After
-     each pop, commit staged changes first, check git dupe status --short
-     -uall for any restored untracked or ignored files (as from git dupe
-     git stash -u), and run git dupe commit -a where unstaged tracked
-     changes remain, until git dupe stash list is empty.
+     stash@{0}:refs/heads/<name> backs up the whole entry, or save them
+     here). Before each pop, record any untracked or ignored paths from
+     -u or -a with git dupe stash show --only-untracked --name-only
+     'stash@{0}'. Repeat git dupe stash pop --index (which restores what
+     was staged; if pop fails, Git keeps the entry: stop, inspect for any
+     partial application, and back up the whole entry or recover all its
+     snapshots -- stash@{0}^2 for staged, stash@{0} for working, and
+     stash@{0}^3 when present for untracked/ignored files -- before git
+     dupe stash drop; to retry after an index-restore failure, save
+     wanted edits, clear any partial application, and run git dupe stash
+     pop --no-index only after confirming the retained stash holds no
+     distinct staged version because either git dupe diff --name-only
+     --exit-code 'stash@{0}^1' 'stash@{0}^2' -- or git dupe diff
+     --name-only --exit-code 'stash@{0}^2' 'stash@{0}' -- prints nothing
+     and exits 0). After each pop, commit any staged changes first, check
+     git dupe status --short -uall and the path list recorded before
+     popping (since git dupe status is confined to hidden paths) for any
+     restored untracked (??) or ignored (!!) files, stage wanted ones
+     with git dupe add -- <path> (-f for !!, or the --literal-pathspecs
+     form in step 3 for metacharacter names) and commit them, and run git
+     dupe commit -a where unstaged tracked changes remain, until git dupe
+     stash list is empty.
   5. git dupe fetch --all --prune, then git dupe log HEAD --branches
      --tags --not --remotes, lists the commits no remote-tracking branch
      holds, on HEAD, a branch, or a tag. git dupe push origin <branch>
@@ -103,7 +128,7 @@ a word. So before removing a linked worktree, in that worktree:
 git dupe detach without --force refuses while a change is staged, a tracked
 file is modified, a private merge or rebase holds an unapplied autostash, or a
 commit or a stash entry is on no remote, but it sees no untracked file, nor
-one the project ignores, which steps 2 and 3 alone find. The same steps answer
+one the project ignores, which steps 2 through 4 find. The same steps answer
 whether everything private in a worktree is saved.
 
 A removed worktree's region stays in .git/info/exclude, and its paths stay

@@ -129,16 +129,22 @@ of a branch, a tag, a stash entry, or `HEAD` is on no remote.
 - **Plain `git` is not guarded.** To the project's Git a file of yours is an ignored
   file: `git clean -x` deletes it, `git stash -a` stashes it, `git add -f` makes it
   public, and a public pull or checkout that brings a file to its path overwrites it.
-  Commit first. After a clean, inspect `git dupe status --short` and check public
-  `git ls-files` and `git status` for any project file at, above, or below a missing path,
-  then restore only confirmed missing paths by name with `git dupe restore -- <paths>`
-  (using `git --literal-pathspecs dupe restore -- <paths>` or `':(top,literal)<path>'` if
-  a name holds `*`, `?`, `[`, or starts with `:`); reserve `git dupe restore :/` (from the
-  root or any subdirectory) for intentionally resetting every file the dupe tracks (within
-  any private sparse-checkout set) as last staged, because it overwrites surviving
-  unstaged edits and overlapping project files (which a public `git add` then stages;
-  there `git dupe show HEAD:<path>` reads the committed version and `git dupe show :<path>`
-  the staged one). `git dupe clean` cleans the project while sparing them.
+  Commit first. After a clean, inspect `git dupe status --short`, check public
+  `git ls-files` and `git status --short -uall --ignored` for any project file at, above,
+  or below a missing path, and confirm on disk that nothing stands at the missing path and
+  each parent is a directory. Then restore only confirmed missing paths by name,
+  shell-quoting each actual filename (with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+  and `GIT_NOGLOB_PATHSPECS` unset): use `git dupe restore -- <paths>` from the root (or
+  `git --literal-pathspecs dupe restore -- <paths>` if a name holds `*`, `?`, `[`, `\` on
+  Linux/macOS, or starts with `:`), or
+  `git --no-literal-pathspecs dupe restore -- ':(top,literal)<path>'` from any directory
+  (avoiding unguarded `:/<path>`, where leading `!` or `^` is exclude magic); reserve
+  `git dupe restore :/` (from the root or any subdirectory) for intentionally resetting
+  every file the dupe tracks (within any private sparse-checkout set) as last staged,
+  because it overwrites surviving unstaged edits and overlapping project files (which a
+  public `git add` then stages; there `git dupe show HEAD:<path>` reads the committed
+  version and `git dupe show :<path>` the staged one). `git dupe clean` cleans the project
+  while sparing them.
   Public `git stash -u`, `git add -A`, and `git add .` leave them alone, as they leave
   any ignored file.
 - **Tools that pack the checkout can take your files.** `npm pack` and a Docker build

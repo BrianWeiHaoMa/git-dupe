@@ -72,27 +72,42 @@ Every change a user of git-dupe would notice, newest first, in the form of
   bare repository) instead of unrunnable root-relative paths that exit 129.
 - Recovery instructions after plain `git clean -x` / `-fx` (`README.md`, `docs/questions.md`,
   `docs/how-it-works.md`, and `git-dupe(1)`) now lead with inspecting
-  `git dupe status --short` (or `-s`), checking public overlaps (including obstructing
-  parent files via `git ls-files`), and restoring only confirmed missing paths by name
-  (`git dupe restore -- <paths>`, using `--literal-pathspecs` or `:(top,literal)` when a
-  name holds `*`, `?`, `[`, or `:`), reserving `git dupe restore :/` for intentionally
-  resetting privately tracked paths (within any sparse-checkout set) as last staged and
-  naming both `git dupe show HEAD:<path>` (committed) and `git dupe show :<path>` (staged)
-  for overlaps; `git dupe help` qualifies its one-screen recovery line to restore missing
-  files first while keeping `git dupe restore :/` as full reset to staged.
-- `git dupe detach`'s unpushed-commit refusal, `git dupe help detach`, and the
-  linked-worktree teardown checklist (`git-dupe(1)`, `docs/questions.md`) now recommend
-  `git dupe stash pop --index` (stopping on conflict where Git keeps the entry, inspecting
-  the retained stash's `^2` staged snapshot before dropping or retrying without `--index`,
-  and rechecking `git dupe status --short -uall` after each pop for restored untracked or
-  ignored files) and committing staged index changes before working-tree edits (including
-  `MM` entries), quitting any paused private merge or rebase first so a pending autostash
-  keeps any distinct staged version in `git dupe stash list`, repeating
-  `git dupe status --short -uall` after adopting a foreign-hidden directory to catch `!!`
-  ignored children (`git dupe add -f -- <path>`, or `--literal-pathspecs dupe git add -f`
-  for metacharacter filenames), checking public `git status --short -uall` for
-  repositories with `status.showUntrackedFiles=no`, and clarifying that ordinary branch
-  pushes omit stashes without implying an explicit refspec cannot back one up.
+  `git dupe status --short` (or `-s`), checking public overlaps (`git ls-files` and
+  `git status --short -uall --ignored`, plus on-disk checks of targets and parent
+  directories), and restoring only confirmed missing paths by name with shell-quoted
+  actual filenames and `GIT_ICASE_PATHSPECS`/`GIT_GLOB_PATHSPECS`/`GIT_NOGLOB_PATHSPECS`
+  unset (`git dupe restore -- <paths>` from the root, using `--literal-pathspecs` when a
+  name holds `*`, `?`, `[`, `\` on Linux/macOS, or starts with `:`, or
+  `git --no-literal-pathspecs dupe restore -- ':(top,literal)<path>'` from any directory
+  instead of unguarded `:/<path>` where leading `!` or `^` is exclude magic), reserving
+  `git dupe restore :/` for intentionally resetting privately tracked paths (within any
+  sparse-checkout set) as last staged and naming both `git dupe show HEAD:<path>`
+  (committed) and `git dupe show :<path>` (staged) for overlaps; `git dupe help` qualifies
+  its one-screen recovery line to restore missing files first while keeping
+  `git dupe restore :/` as full reset to staged.
+- `git dupe detach`'s unpushed-commit refusal and `git dupe help detach` now recommend
+  `git dupe stash pop --index` (stopping on conflict where Git keeps the entry) and
+  committing staged changes before working-tree edits, and `detach`'s pending merge and
+  rebase autostash refusals now lead with `--quit` to preserve any distinct staged version
+  in `git dupe stash list` (noting leftover working-tree/conflict state and detached
+  `HEAD`) beside finish/abort when none needs keeping.
+- The linked-worktree teardown checklist (`git-dupe(1)` `WORKTREES` and `docs/questions.md`)
+  now handles paused private merges and rebases first (`--quit` to preserve a pending
+  autostash's distinct staged version while resolving or carefully clearing leftover `UU`
+  conflicts and keeping wanted replayed commits before switching off detached `HEAD`, or
+  finishing/aborting—including `--allow-empty` / `--skip` and autostash-reapply
+  conflicts—when none needs keeping), commits staged `MM` index versions before working
+  edits, repeats `git dupe status --short -uall` after adopting a foreign-hidden directory
+  to catch `!!` ignored children (`git dupe add -f -- <path>`, or `--literal-pathspecs
+  dupe git add -f` for metacharacter filenames), records stash `-u`/`-a` paths before
+  popping (`git dupe stash show --only-untracked --name-only 'stash@{0}'`), inspects all
+  retained stash snapshots (`^2`, `stash@{0}`, and `^3` when present) before dropping or
+  retrying with `git dupe stash pop --no-index` (only when `git dupe diff --name-only
+  --exit-code` with trailing `--` prints nothing and exits 0 after clearing any partial
+  application), stages and commits restored `??`/`!!` files alongside `git dupe commit -a`,
+  checks public `git status --short -uall` for repositories with
+  `status.showUntrackedFiles=no`, and clarifies that ordinary branch pushes omit stashes
+  without implying an explicit refspec cannot back one up.
 
 ## [0.7.0] - 2026-12-25
 
