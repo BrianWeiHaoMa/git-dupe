@@ -283,8 +283,8 @@ fn general_help_names_hidden_paths_stash_alternatives_and_recovery() {
         for phrase in [
             // Every Git command, as git-dupe runs it.
             r#"every Git command runs on their repository as "git dupe <command>"."#,
-            // What a hidden path is, and the three ways to make one.
-            r#"The project's Git ignores a hidden path: .gitdupe, a path it lists ("git dupe hide" or by hand), or a file "git dupe add <path>" tracks."#,
+            // What a hidden path is, the three ways to make one, and hand-edit timing.
+            r#"Public Git ignores hidden paths: .gitdupe, paths it lists ("git dupe hide"; edit, run "git dupe status"), or "git dupe add <path>" files."#,
             // The refused forms of stash, and what to run instead.
             r#"Refused: stash -u and -a ("git dupe add" first, then "git dupe stash");"#,
             // Plain git, what it does to private files, and the recovery.
@@ -372,95 +372,106 @@ fn general_help_names_every_command_and_the_transfer_refusals() {
 
 /// Each of the ten commands' texts says what the command does and how it differs from
 /// Git, by the words that say it, read across its line breaks.
+const COMMAND_DIFFERENCES: [(&str, &[&str]); 10] = [
+    (
+        "init",
+        &[
+            "an empty Git repository named dupe in the worktree's own Git directory, at .git/dupe in the main worktree and at .git/worktrees/<name>/dupe in a linked one",
+            r#"after "git worktree move" init run in the linked worktree records its new place for plain Git"#,
+            r#"Unlike "git init", it takes no directory and no other option, and run again it does not reinitialize"#,
+        ],
+    ),
+    (
+        "clone",
+        &[
+            "from an existing one at URL",
+            r#"Unlike "git clone", it makes no new directory, takes no option but -b, and never overwrites a file."#,
+        ],
+    ),
+    (
+        "detach",
+        &[
+            "Removes this worktree's private repository, and its region of .git/info/exclude",
+            // G27: a region whose private repository is gone is dropped by any
+            // worktree's command, detach's included; G3 names what another worktree
+            // still hides.
+            "the other worktrees' regions stay, but for one whose private repository is gone",
+            "and each that another worktree still hides, naming it",
+            "Every file stays on disk",
+            "There is no Git command of this name.",
+        ],
+    ),
+    (
+        "hide",
+        &[
+            "Hides each PATH from the project's Git: lists it in .gitdupe and stages .gitdupe privately",
+            r#"Prefer this over hand-editing .gitdupe, which applies after "git dupe status" or similar (not "git dupe help")."#,
+            r#"Once content stands at a pre-hidden PATH, run "git dupe status" and resolve any exposure warning (e.g. a .gitignore "!" rule) before public staging."#,
+            r#"A PATH listed or below one adds no line (regular .gitdupe is still staged unless assumed unchanged)"#,
+            r#"Such a path becomes private one file at a time: "git rm --cached <path>" first, a deletion from the project that every other clone receives once pushed, then "git dupe add <path>", with -f where the project ignores it."#,
+            r#"There is no Git command of this name; "git dupe unhide" undoes it."#,
+        ],
+    ),
+    (
+        "unhide",
+        &[
+            "Stops hiding each PATH: removes every line of .gitdupe that names PATH",
+            r#"For a PATH that .gitdupe does not list, no line is removed, yet an existing regular .gitdupe file on disk is still passed to private "git add", staging it in full (including any unstaged edits, and marking an unmerged .gitdupe resolved, so retrying an interrupted run finishes staging) unless Git assumes .gitdupe unchanged (clear with "git dupe update-index --no-assume-unchanged .gitdupe", then "git dupe add -- .gitdupe")."#,
+            "One hint per PATH, listed or not,",
+            "There is no Git command of this name.",
+        ],
+    ),
+    (
+        "git",
+        &[
+            "Runs Git with <command> and <args> exactly as typed, against the private repository, guarded by nothing",
+        ],
+    ),
+    (
+        "help",
+        &[
+            r#"with any other COMMAND, it runs "git help COMMAND""#,
+            "The manual page of git-dupe, where it is installed, holds these texts and more: a quick start, examples of daily use, and what one screen has no room for, such as hidden and private paths, worktrees, a file the project ignores, what plain git does to private files, and the refused commands in full.",
+            r#"On Linux and macOS "man git-dupe" shows it, and so does "git dupe --help" while Git's help format is man, its default there."#,
+            r#"Windows has no man and ships no page: there "git dupe --help" is Git's own failure for a page it lacks, and "git dupe help" and -h are the documentation."#,
+        ],
+    ),
+    (
+        "status",
+        &[
+            "Shows Git's own status of the private repository, confined to the hidden paths and the paths whose deletion is staged.",
+        ],
+    ),
+    (
+        "add",
+        &[
+            "Git's add, against the private repository.",
+            "A path only the project's Git tracks is never staged",
+        ],
+    ),
+    (
+        "clean",
+        &[
+            "Runs Git's own clean of the project, in the project's repository, from the current directory, with your words, and never deletes a hidden path",
+        ],
+    ),
+];
+
 #[test]
 fn each_commands_text_says_what_it_does_and_how_it_differs_from_git() {
-    let differences: [(&str, &[&str]); 10] = [
-        (
-            "init",
-            &[
-                "an empty Git repository named dupe in the worktree's own Git directory, at .git/dupe in the main worktree and at .git/worktrees/<name>/dupe in a linked one",
-                r#"after "git worktree move" init run in the linked worktree records its new place for plain Git"#,
-                r#"Unlike "git init", it takes no directory and no other option, and run again it does not reinitialize"#,
-            ],
-        ),
-        (
-            "clone",
-            &[
-                "from an existing one at URL",
-                r#"Unlike "git clone", it makes no new directory, takes no option but -b, and never overwrites a file."#,
-            ],
-        ),
-        (
-            "detach",
-            &[
-                "Removes this worktree's private repository, and its region of .git/info/exclude",
-                // G27: a region whose private repository is gone is dropped by any
-                // worktree's command, detach's included; G3 names what another worktree
-                // still hides.
-                "the other worktrees' regions stay, but for one whose private repository is gone",
-                "and each that another worktree still hides, naming it",
-                "Every file stays on disk",
-                "There is no Git command of this name.",
-            ],
-        ),
-        (
-            "hide",
-            &[
-                "Hides each PATH from the project's Git: lists it in .gitdupe",
-                r#"Such a path becomes private one file at a time: "git rm --cached <path>" first, a deletion from the project that every other clone receives once pushed, then "git dupe add <path>", with -f where the project ignores it."#,
-                r#"There is no Git command of this name; "git dupe unhide" undoes it."#,
-            ],
-        ),
-        (
-            "unhide",
-            &[
-                "Stops hiding each PATH: removes every line of .gitdupe that names PATH",
-                "One hint per PATH, listed or not,",
-                "There is no Git command of this name.",
-            ],
-        ),
-        (
-            "git",
-            &[
-                "Runs Git with <command> and <args> exactly as typed, against the private repository, guarded by nothing",
-            ],
-        ),
-        (
-            "help",
-            &[
-                r#"with any other COMMAND, it runs "git help COMMAND""#,
-                "The manual page of git-dupe, where it is installed, holds these texts and more: a quick start, examples of daily use, and what one screen has no room for, such as hidden and private paths, worktrees, a file the project ignores, what plain git does to private files, and the refused commands in full.",
-                r#"On Linux and macOS "man git-dupe" shows it, and so does "git dupe --help" while Git's help format is man, its default there."#,
-                r#"Windows has no man and ships no page: there "git dupe --help" is Git's own failure for a page it lacks, and "git dupe help" and -h are the documentation."#,
-            ],
-        ),
-        (
-            "status",
-            &[
-                "Shows Git's own status of the private repository, confined to the hidden paths and the paths whose deletion is staged.",
-            ],
-        ),
-        (
-            "add",
-            &[
-                "Git's add, against the private repository.",
-                "A path only the project's Git tracks is never staged",
-            ],
-        ),
-        (
-            "clean",
-            &[
-                "Runs Git's own clean of the project, in the project's repository, from the current directory, with your words, and never deletes a hidden path",
-            ],
-        ),
-    ];
     under_each_release(|s| {
-        for (command, phrases) in differences {
+        for (command, phrases) in COMMAND_DIFFERENCES {
             let help = s.git(["dupe", "help", command]).succeeds();
             let text = String::from_utf8_lossy(&help.stdout);
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             for phrase in phrases {
                 assert!(text.contains(phrase), "{command}: missing {phrase}: {text}");
+            }
+            if command == "unhide" {
+                assert!(
+                    !text.contains("does not list changes nothing"),
+                    "{command}: still claims an unlisted path changes nothing: {text}"
+                );
             }
         }
     });

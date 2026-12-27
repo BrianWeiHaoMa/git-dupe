@@ -75,8 +75,10 @@ a word. So before removing a linked worktree, in that worktree:
      ignores. First commit any wanted staged index version with git dupe
      commit before staging working-tree edits (so an MM entry keeps both
      versions as separate commits); then stage remaining edits, ?? files,
-     and wanted !! files with git dupe add <path> (-f for a !! one), and
-     run git dupe commit.
+     and wanted !! files with git dupe add <path> (-f for a !! one; for a
+     confirmed private file holding *, ?, [, or leading :, use step 3's
+     --literal-pathspecs form with those three pathspec variables unset,
+     with -f for !! and without -f for ??), and run git dupe commit.
   3. A warning that a path stands here and is hidden by another worktree
      alone names a path that git dupe status does not list, because this
      worktree does not hide it: run git dupe add <path> (with -f where
@@ -84,9 +86,11 @@ a word. So before removing a linked worktree, in that worktree:
      git dupe status --short -uall (git dupe add <dir> exits 0 without
      naming ignored children beside non-ignored files, as plain git add
      does), inspect any !! entries, force-add wanted ignored files by
-     name with git dupe add -f -- <path> (or git --literal-pathspecs dupe
-     git add -f -- <path> for a confirmed private file holding *, ?, [,
-     or leading :), and run git dupe commit.
+     name with git dupe add -f -- <path> (or, with GIT_ICASE_PATHSPECS,
+     GIT_GLOB_PATHSPECS, and GIT_NOGLOB_PATHSPECS unset, git
+     --literal-pathspecs dupe git add -f -- <path> for a confirmed
+     private file holding *, ?, [, or leading :), and run git dupe
+     commit.
   4. git dupe stash list lists the stash entries, which ordinary branch
      pushes omit (an explicit refspec such as
      stash@{0}:refs/heads/<name> backs up the whole entry, or save them
@@ -108,9 +112,10 @@ a word. So before removing a linked worktree, in that worktree:
      popping (since git dupe status is confined to hidden paths) for any
      restored untracked (??) or ignored (!!) files, stage wanted ones
      with git dupe add -- <path> (-f for !!, or the --literal-pathspecs
-     form in step 3 for metacharacter names) and commit them, and run git
-     dupe commit -a where unstaged tracked changes remain, until git dupe
-     stash list is empty.
+     form in step 3 with those three pathspec variables unset for
+     metacharacter names) and commit them, and run git dupe commit -a
+     where unstaged tracked changes remain, until git dupe stash list is
+     empty.
   5. git dupe fetch --all --prune, then git dupe log HEAD --branches
      --tags --not --remotes, lists the commits no remote-tracking branch
      holds, on HEAD, a branch, or a tag. git dupe push origin <branch>

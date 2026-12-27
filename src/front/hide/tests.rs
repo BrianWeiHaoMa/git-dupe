@@ -153,6 +153,15 @@ fn only_hide_sends_the_developer_to_add_and_never_for_a_tracked_path() {
     assert!(holds(&absent, b"nothing stands there yet"));
     assert!(holds(
         &absent,
+        b"run 'git dupe status' from the root before public staging"
+    ));
+    assert!(holds(
+        &absent,
+        b"exposure warnings, such as a .gitignore '!' rule"
+    ));
+    assert!(!holds(&present, b"before public staging"));
+    assert!(holds(
+        &absent,
         b"run from the root, 'git dupe add -- p' versions it"
     ));
     // Git's `add` refuses an ignored path without `-f` (G15): both offers say so.
@@ -296,6 +305,23 @@ fn metacharacter_directory_hints_use_dash_c_when_usable_and_prose_otherwise() {
         assert!(!holds(&prose, b"git -C "), "{}", prose.escape_ascii());
         assert!(
             holds(&prose, b"'git dupe add -- .gitdupe'"),
+            "{}",
+            prose.escape_ascii()
+        );
+        let is_absent =
+            !tracked && matches!(hiding, Hiding::Hide) && matches!(standing, Standing::Nothing);
+        assert_eq!(
+            holds(
+                &prose,
+                b"run 'git dupe status' from the root before public staging"
+            ),
+            is_absent,
+            "{}",
+            prose.escape_ascii()
+        );
+        assert_eq!(
+            holds(&prose, b"exposure warnings, such as a .gitignore '!' rule"),
+            is_absent,
             "{}",
             prose.escape_ascii()
         );

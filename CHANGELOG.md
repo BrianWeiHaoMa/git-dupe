@@ -10,6 +10,25 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ### Fixed
 
+- Help texts (`general`, `hide`, `unhide`), `git dupe hide`'s absent-path hint,
+  `git-dupe(1)` (`EXAMPLES`, `HIDDEN AND PRIVATE`, `WORKTREES`), and human documentation
+  (`docs/how-it-works.md`, `docs/questions.md`, `docs/use-cases.md`) now clarify hiding
+  timing (hand-edits to `.gitdupe` update `.git/info/exclude` only after a settling
+  command such as `git dupe status`, not `git dupe help`, and pre-hidden absent paths or
+  directories moved into them may encounter exposure conditions such as `.gitignore` `!`
+  rules only once content exists, where `git dupe status` from the root diagnoses exposure
+  without stopping public `git add -A` until the rule or path changes), explain
+  `git dupe status --porcelain` collapsed ignored directories (`!! <dir>/`) and
+  staged-deletion entries alongside `git dupe status --porcelain -uall` (expanding
+  ordinary ignored directories while an ignored nested repository may still appear as one
+  entry) and explicit hidden-path selection for automation, disclose that `git dupe unhide`
+  (and already-listed `git dupe hide`) still runs private `git add` on an existing regular
+  `.gitdupe` file on disk in full (including unstaged edits or conflict resolution,
+  preserving retry staging, unless assumed unchanged), harmonize `HIDDEN AND PRIVATE` and
+  `docs/questions.md` rename prose with partial-tree, listed-descendant, and
+  metacharacter `.gitdupe`-edit `git dupe mv` hints, and note unsetting
+  `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` on the
+  linked-worktree teardown `--literal-pathspecs` `add` forms (including step 2).
 - Post-`locate` public Git runs now replace caller-relative `GIT_DIR` and `GIT_WORK_TREE`
   values with the absolute public Git directory and workspace root discovered at startup
   (keeping pre-`locate` resolution, absolute/empty values, relative `GIT_INDEX_FILE` on

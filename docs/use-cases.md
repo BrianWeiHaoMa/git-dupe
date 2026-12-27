@@ -37,10 +37,20 @@ what git-dupe runs and writes, and [Questions](questions.md) the usual doubts.
   dupe or from your remote, and your work moves between worktrees as between machines
   ([Questions](questions.md) has the commands).
 - **Agents and scripts.** git-dupe adds no prompts of its own. `git dupe status
-  --porcelain` lists the changes under the hidden paths, a refusal is one `fatal:` line
-  with exit status 128, and a usage error exits 129. In a setup script that may run more
-  than once, `git dupe init` is already safe to rerun, and in a POSIX shell (Git Bash on
-  Windows) adding a remote is rerunnable as
+  --porcelain` is confined to the hidden paths and paths whose deletion is staged, with
+  two caveats for automation: an ignored directory holding a hidden path and no privately
+  tracked file (such as `build/` holding hidden `build/local` beside `build/code`)
+  collapses to one `!! build/` entry — feeding `build/` to `git dupe add -f` would hide
+  `build` and stage `build/code` too — and a path whose deletion is staged (such as after
+  `git dupe rm --cached`) can still appear outside or released from hidden coverage
+  (alongside what stands on disk there) even under `-uall`. Run
+  `git dupe status --porcelain -uall` to expand ordinary ignored directories (listing
+  `!! build/local` alone here; an ignored nested repository can still appear as one
+  directory entry) and select intended hidden paths explicitly (such as
+  `git dupe add -f -- <path>`) instead of force-adding a collapsed parent directory. A
+  refusal is one `fatal:` line with exit status 128, and a usage error exits 129. In a
+  setup script that may run more than once, `git dupe init` is already safe to rerun, and
+  in a POSIX shell (Git Bash on Windows) adding a remote is rerunnable as
   `git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin <url>`.
 
 ## Compared with what you may already use

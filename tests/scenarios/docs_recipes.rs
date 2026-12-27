@@ -39,6 +39,11 @@ fn published_docs_carry_the_literal_recipes() {
         "surviving unstaged edits",
         "`git dupe show :<path>`",
         "unapplied autostash",
+        "Prefer `git dupe hide <path>` over editing `.gitdupe` by hand: a hand-edit leaves `.git/info/exclude` unchanged until a `git dupe` command that updates the region runs (such as `git dupe status` — `git dupe help` does not update it)",
+        "once a child tracked only by public Git under a listed directory is publicly tracked, a later `git dupe status` prints no warning for it",
+        "pre-hiding a path before files or a directory stand there can succeed without a warning even when an exposure condition such as a `.gitignore` `!` rule for directories or files (`!notes/`, or `*` with `!*/` and `!*.md`) will re-include them once they exist",
+        "reports exposure without stopping public `git add -A` from selecting exposed files",
+        "preview public staging with `git add -A -n` (plain `git status` omits untracked files when `status.showUntrackedFiles=no`)",
     ] {
         assert!(
             how.contains(phrase),
@@ -63,9 +68,10 @@ fn published_docs_carry_the_literal_recipes() {
         "`git dupe branch <name> HEAD` before `git dupe switch <branch>`",
         "lists what no commit holds under the hidden paths",
         "commit any wanted staged index version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry keeps both versions as separate commits)",
+        "for a confirmed private file holding `*`, `?`, `[`, or leading `:`, use the `--literal-pathspecs` form below with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset, with `-f` for `!!` and without `-f` for `??`",
         "after adopting a directory repeat `git dupe status --short -uall`",
         "`git dupe add -f -- <path>`",
-        "`git --literal-pathspecs dupe git add -f -- <path>`",
+        "with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset, `git --literal-pathspecs dupe git add -f -- <path>`",
         "which ordinary branch pushes omit",
         "`git dupe stash show --only-untracked --name-only 'stash@{0}'`",
         "Repeat `git dupe stash pop --index`",
@@ -75,7 +81,7 @@ fn published_docs_carry_the_literal_recipes() {
         "`git dupe diff --name-only --exit-code 'stash@{0}^1' 'stash@{0}^2' --`",
         "`git dupe diff --name-only --exit-code 'stash@{0}^2' 'stash@{0}' --` prints nothing and exits 0",
         "check `git dupe status --short -uall` and the path list recorded before popping (since `git dupe status` is confined to hidden paths) for any restored untracked (`??`) or ignored (`!!`) files",
-        "stage wanted ones with `git dupe add -- <path>` (`-f` for `!!`, or the `--literal-pathspecs` form above for metacharacter names) and commit them",
+        "stage wanted ones with `git dupe add -- <path>` (`-f` for `!!`, or the `--literal-pathspecs` form above with those three pathspec variables unset for metacharacter names) and commit them",
         "`git dupe commit -a` where unstaged tracked changes remain",
         "until `git dupe stash list` is empty",
         "public `git status --short -uall`",
@@ -84,6 +90,15 @@ fn published_docs_carry_the_literal_recipes() {
         "(or plain `mv notes journal` when nothing in the directory is privately tracked)",
         "only after the move succeeds",
         "where `git dupe hide` refuses the new name, stop there: nothing has moved.",
+        "because a `.gitignore` `!` rule for directories or files may only match once the directory stands there after the move, run `git dupe status` after a plain `mv`",
+        "moving a listed directory, a parent above listed paths, or a subdirectory out of a listed directory to a place nothing remaining in `.gitdupe` hides leaves untracked files under the new place visible to the project unless another ignore rule covers them",
+        "editing `.gitdupe` and running `git dupe add -- .gitdupe` when a path holds `*`, `?`, or `[`",
+        "When does editing `.gitdupe` by hand take effect?",
+        "not `git dupe help`, `-h`, `--version`, a usage error, or `detach`",
+        "preview public staging with `git add -A -n` (plain `git status` omits untracked files when `status.showUntrackedFiles=no`)",
+        "once a child tracked only by public Git is publicly tracked, a later `git dupe status` prints no warning for that child",
+        "When you pre-hide a path before anything stands there (`git dupe hide notes/`), a directory or child-file `!` rule",
+        "it diagnoses the winning `!` rule in a warning, while public `git add -A` still selects exposed files until you move the path or change the rule.",
         "inspect `git dupe status --short` first",
         "public `git ls-files` and `git status --short -uall --ignored` from the root",
         "confirm on disk that nothing stands at the missing path and each existing parent is a directory",
@@ -127,6 +142,10 @@ fn published_docs_carry_the_literal_recipes() {
         "`git dupe config remote.pushDefault personal`",
         "`branch.<name>.pushRemote`",
         "`git dupe config pull.rebase false`",
+        "collapses to one `!! build/` entry",
+        "feeding `build/` to `git dupe add -f` would hide `build` and stage `build/code` too",
+        "a path whose deletion is staged (such as after `git dupe rm --cached`) can still appear outside or released from hidden coverage",
+        "Run `git dupe status --porcelain -uall` to expand ordinary ignored directories (listing `!! build/local` alone here; an ignored nested repository can still appear as one directory entry) and select intended hidden paths explicitly",
         "in a POSIX shell (Git Bash on Windows)",
         "`git dupe remote get-url origin >/dev/null 2>&1 || git dupe remote add origin <url>`",
     ] {
@@ -135,6 +154,10 @@ fn published_docs_carry_the_literal_recipes() {
             "docs/use-cases.md missing {phrase:?}"
         );
     }
+    assert!(
+        !use_cases.contains("lists the changes under the hidden paths,"),
+        "docs/use-cases.md still claims status --porcelain lists under hidden paths alone"
+    );
 }
 
 #[test]

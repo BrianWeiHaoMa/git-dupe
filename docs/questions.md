@@ -42,13 +42,17 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   `??` an untracked file and `!!` one the project ignores: commit any wanted staged index
   version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry
   keeps both versions as separate commits), then stage remaining edits, `??` files, and
-  wanted `!!` files with `git dupe add <path>` (`-f` for a `!!` one) and run
+  wanted `!!` files with `git dupe add <path>` (`-f` for a `!!` one; for a confirmed
+  private file holding `*`, `?`, `[`, or leading `:`, use the `--literal-pathspecs` form
+  below with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS`
+  unset, with `-f` for `!!` and without `-f` for `??`) and run
   `git dupe commit`. A warning that a path stands here and is hidden by another worktree
   alone names a path that status does not list: run `git dupe add <path>` (with `-f` where
   Git says the project ignores it), and after adopting a directory repeat
   `git dupe status --short -uall` (since `git dupe add <dir>` exits 0 without naming
   ignored children beside non-ignored files, as plain `git add` does), inspect any `!!`
-  entries, force-add wanted ignored files by name with `git dupe add -f -- <path>` (or
+  entries, force-add wanted ignored files by name with `git dupe add -f -- <path>` (or,
+  with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset,
   `git --literal-pathspecs dupe git add -f -- <path>` for a confirmed private file holding
   `*`, `?`, `[`, or leading `:`), and commit. `git dupe stash list` shows the stash
   entries, which ordinary branch pushes omit (an explicit refspec such as
@@ -68,7 +72,8 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   `git dupe status --short -uall` and the path list recorded before popping (since
   `git dupe status` is confined to hidden paths) for any restored untracked (`??`) or
   ignored (`!!`) files, stage wanted ones with `git dupe add -- <path>` (`-f` for `!!`, or
-  the `--literal-pathspecs` form above for metacharacter names) and commit them, and run
+  the `--literal-pathspecs` form above with those three pathspec variables unset for
+  metacharacter names) and commit them, and run
   `git dupe commit -a` where unstaged tracked changes remain, until `git dupe stash list`
   is empty.
   `git dupe fetch --all --prune`, then
@@ -92,11 +97,20 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   `mv notes journal` when nothing in the directory is privately tracked), then, once the
   move succeeds, `git dupe unhide notes`. No step lets the project's Git see a file of
   yours, unless a rule of the project's re-includes the new name, which a warning then
-  names; where `git dupe hide` refuses the new name, stop there: nothing has moved.
-  `git dupe mv` alone leaves `.gitdupe` listing `notes`, and what the dupe does not track
-  under `journal` is then visible to the project; its hint names the two commands that
-  list `journal` instead, or, where the project tracks a path under the old or new name,
-  the move back.
+  names — because a `.gitignore` `!` rule for directories or files may only match once the
+  directory stands there after the move, run `git dupe status` after a plain `mv` (or
+  check any warning from `git dupe mv` or `git dupe unhide`) and resolve any winning `!`
+  rule before public staging; where `git dupe hide` refuses the new name, stop there:
+  nothing has moved. `git dupe mv` alone leaves `.gitdupe` as it was, so moving a listed
+  directory, a parent above listed paths, or a subdirectory out of a listed directory to a
+  place nothing remaining in `.gitdupe` hides leaves untracked files under the new place
+  visible to the project unless another ignore rule covers them; its hint names
+  `git dupe hide` for each new place (advising to check what stands there first when
+  moving a subdirectory out of a listed ancestor) and, where listed paths moved, then
+  `git dupe unhide` for those old paths (leaving any still-needed ancestor listed), or
+  editing `.gitdupe` and running `git dupe add -- .gitdupe` when a path holds `*`, `?`, or
+  `[`, or, where the project tracks a path under a moved listed path, a partial source, or
+  a new place to hide, the `git dupe mv` back.
   A public `git mv` of a directory that holds private files moves them too, to paths
   nothing hides: hide each one's new path first; `git dupe add -A` then records the move,
   with `git dupe add -f` for a moved file the project ignores.
@@ -113,12 +127,26 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   writes the index from an explicit tree or patch can: `add -f`, or a merge, rebase, or
   patch that brings a file to that path. The path is then tracked by both repositories,
   stays hidden, and every git-dupe command warns until one side lets go.
+- **When does editing `.gitdupe` by hand take effect?** Only after a `git dupe` command
+  that updates `.git/info/exclude` finishes — such as `git dupe status` (not
+  `git dupe help`, `-h`, `--version`, a usage error, or `detach`). Prefer
+  `git dupe hide <path>`; if you edit `.gitdupe` by hand, run `git dupe status`, resolve
+  any warnings, and preview public staging with `git add -A -n` (plain `git status` omits
+  untracked files when `status.showUntrackedFiles=no`) before running public `git add`.
+  Otherwise `git add -A` can stage files under the newly listed directory, and once a
+  child tracked only by public Git is publicly tracked, a later `git dupe status` prints
+  no warning for that child.
 - **What if the team's `.gitignore` has a `!` rule for my path?** `.gitignore` outranks
   `info/exclude`, so the path is exposed. git-dupe names it, and the deciding rule with
   its file and line, after every command until the rule or the path changes, unless a
   sparse checkout keeps that `.gitignore` out of the working tree, where git-dupe does
   not read it. Nothing is lost, but until then a public `git add -A` would stage it, so
-  move the path or change the rule.
+  move the path or change the rule. When you pre-hide a path before anything stands there
+  (`git dupe hide notes/`), a directory or child-file `!` rule (such as `!notes/` or `*`
+  with `!*/` and `!*.md`) may not match yet, so `hide` succeeds with no warning. Once
+  files or a directory stand there (created or moved), run `git dupe status` before public
+  staging: it diagnoses the winning `!` rule in a warning, while public `git add -A` still
+  selects exposed files until you move the path or change the rule.
 - **I ran plain `git clean -x` or `git stash -a` by habit?** Plain `git` is not guarded,
   so it removes private files as ignored files. After `git clean -x`, inspect
   `git dupe status --short` first, check for tracked-by-both warnings, check public

@@ -104,6 +104,7 @@ mod help;
 mod help_request;
 mod hide;
 mod hide_nested_repositories;
+mod hiding_timing_and_porcelain;
 mod home_destinations;
 mod in_use;
 mod in_use_scripted;

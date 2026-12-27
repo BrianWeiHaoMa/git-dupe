@@ -13,7 +13,10 @@ anything is in it:
 
 A directory is hidden by its line in .gitdupe, and a file by being tracked
 privately, so docs/notes.md alone is hidden and the rest of docs/ stays the
-project's. Whatever is written in scratch/ later is hidden too.
+project's. Whatever is written in scratch/ later is hidden too, unless an
+exposure condition applies (such as a .gitignore ! rule): once files or a
+directory stand there, run git dupe status before public staging to check for
+warnings, and resolve any winning ! rule before git add.
 
 See what changed under the hidden paths, stage it, and commit:
 
@@ -21,8 +24,9 @@ See what changed under the hidden paths, stage it, and commit:
     $ git dupe add -A
     $ git dupe commit -m "Notes of the day"
 
-git dupe status shows changes under the hidden paths alone, so src/new.py,
-which nothing hides, is left for git add or git dupe add to take. git dupe
+git dupe status is confined to the hidden paths (and paths whose deletion is
+staged), so src/new.py, which nothing hides, is left for git add or git dupe
+add to take. git dupe
 add -A stages every change under the hidden paths and nothing else, from any
 directory of the project. It leaves out a file the project ignores that is
 new since its directory was added, as git add -A does: a .vscode/launch.json
@@ -41,13 +45,24 @@ everything below one:
 
     $ git dupe clean -fdx
 
-In a script, or for an agent: git dupe status --porcelain lists the changes,
-and the untracked and ignored files, under the hidden paths alone, and prints
-nothing here, where all of it is committed; -m keeps git dupe commit from
-opening an editor; a refusal of git-dupe's own exits 128, and a usage error
-129.
+In a script, or for an agent: git dupe status --porcelain lists changes, and
+untracked and ignored entries, confined to the hidden paths and paths whose
+deletion is staged, and prints nothing here, where all of it is committed. Two
+details matter for automation: first, an ignored directory holding a hidden
+path and no privately tracked file (such as build/ holding hidden build/local
+beside build/code) collapses to one !! build/ entry, and passing build/ to git
+dupe add -f hides build and stages build/code too; second, a path with a staged
+deletion (such as after git dupe rm --cached) can still appear outside or
+released from hidden coverage, alongside what stands on disk at or below it,
+even under -uall. Use git dupe status --porcelain -uall to expand ordinary
+ignored directories (showing !! build/local alone here; an ignored nested
+repository can still appear as one directory entry) and select intended hidden
+paths explicitly (for example git dupe add -f -- build/local) rather than
+force-adding a parent directory. -m keeps git dupe commit from opening an
+editor; a refusal of git-dupe's own exits 128, and a usage error 129.
 
     $ git dupe status --porcelain
+    $ git dupe status --porcelain -uall
 
 A setup script that attaches a worktree from a private remote, with url
 holding its URL, acts on the exit status of the git dupe clone it ran: a

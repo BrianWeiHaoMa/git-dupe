@@ -76,7 +76,20 @@ project/
   it. The hidden paths are `.gitdupe`, a file of yours at the root that lists the paths
   you hide, one per line; every path it lists, or, while it is missing from disk and
   staged, its staged version lists; and every file the dupe tracks, as a file you add
-  is. Nothing versioned is added to the project.
+  is. Nothing versioned is added to the project. Prefer `git dupe hide <path>` over
+  editing `.gitdupe` by hand: a hand-edit leaves `.git/info/exclude` unchanged until a
+  `git dupe` command that updates the region runs (such as `git dupe status` —
+  `git dupe help` does not update it), so public `git add -A` can stage newly listed
+  paths in the meantime (and once a child tracked only by public Git under a listed
+  directory is publicly tracked, a later `git dupe status` prints no warning for it).
+  Separately, pre-hiding a path before files or a directory stand there can succeed
+  without a warning even when an exposure condition such as a `.gitignore` `!` rule for
+  directories or files (`!notes/`, or `*` with `!*/` and `!*.md`) will re-include them
+  once they exist: after a hand-edit, file creation, or move, run `git dupe status`,
+  resolve any exposure warning (since `git dupe status` reports exposure without stopping
+  public `git add -A` from selecting exposed files), and preview public staging with
+  `git add -A -n` (plain `git status` omits untracked files when
+  `status.showUntrackedFiles=no`) before running public `git add`.
 - **`.gitdupe`'s attributes.** `git dupe init` and `git dupe clone` put the line
   `/.gitdupe -text merge=union` in the dupe's own `info/attributes`, after any lines a
   template put there, and `git dupe init` run again adds it to a dupe an earlier release

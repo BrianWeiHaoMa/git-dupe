@@ -370,6 +370,8 @@ fn examples_hold(s: &Scenario, machines: &Machines, ran: &Ran) {
 
     let porcelain = ran.of("git dupe status --porcelain");
     assert_eq!(porcelain.stdout, b"", "{porcelain:?}");
+    let porcelain_all = ran.of("git dupe status --porcelain -uall");
+    assert_eq!(porcelain_all.stdout, b"", "{porcelain_all:?}");
     let help = ran.of("git dupe help add");
     assert_eq!(help.stdout, text_present("add").as_bytes());
 

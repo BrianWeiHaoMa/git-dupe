@@ -234,6 +234,13 @@ pub fn hide_paths(
     })
 }
 
+/// Absent-path qualification shared by `newly_hidden` and `newly_hidden_prose`: names the
+/// root for `git dupe status` and covers any exposure warning (such as a `.gitignore` `!`
+/// rule or an unmaintained region).
+const ABSENT_EXPOSURE_NOTE: &[u8] = b", though nothing stands there yet (once files or a \
+    directory stand there, run 'git dupe status' from the root before public staging to \
+    check for exposure warnings, such as a .gitignore '!' rule)";
+
 /// The `hint:` naming a newly hidden path and `git dupe unhide`. Under `hide` it also
 /// names `git dupe add`, which versions the path, and its `-f` form, which Git's `add`
 /// needs where an ignore rule of the private repository's ignores the path (G15):
@@ -283,7 +290,8 @@ fn newly_hidden(
         ]
         .concat(),
         (Hiding::Hide, Standing::Nothing) => [
-            b", though nothing stands there yet; run from the root, ",
+            ABSENT_EXPOSURE_NOTE,
+            b"; run from the root, ",
             &add[..],
             b" versions it once something does",
             &forced,
@@ -331,11 +339,13 @@ fn newly_hidden_prose(
               and running 'git dupe add -- .gitdupe' from the root stops hiding it",
         ]
         .concat(),
-        (Hiding::Hide, Standing::Nothing) => b", though nothing stands there yet; because \
-            the path holds '*', '?', or '[' and cannot be named with a literal operand \
-            from the root, remove its line from .gitdupe and run 'git dupe add -- \
-            .gitdupe' from the root to stop hiding it"
-            .to_vec(),
+        (Hiding::Hide, Standing::Nothing) => [
+            ABSENT_EXPOSURE_NOTE,
+            b"; because the path holds '*', '?', or '[' and cannot be named with a literal \
+              operand from the root, remove its line from .gitdupe and run 'git dupe add -- \
+              .gitdupe' from the root to stop hiding it",
+        ]
+        .concat(),
         (Hiding::Hide, Standing::Something) => b"; because the path holds '*', '?', or '[' \
             and cannot be named with a literal operand from the root, remove its line \
             from .gitdupe and run 'git dupe add -- .gitdupe' from the root to stop \

@@ -1,11 +1,12 @@
 usage: git dupe hide PATH...
 
-Hides each PATH from the project's Git: lists it in .gitdupe, the file at the
-root that names the hidden paths, and stages .gitdupe in the private repository.
-Git ignores a hidden path through rules git-dupe keeps in .git/info/exclude,
-whatever stands at it: a file, a directory with all below it, or nothing yet.
-A PATH already listed, or below one, is left as it is. A hint names each newly
-hidden path; hiding does not version a path, which "git dupe add" does.
+Hides each PATH from the project's Git: lists it in .gitdupe and stages .gitdupe
+privately (ignored via .git/info/exclude: file, dir, or nothing yet). Prefer
+this over hand-editing .gitdupe, which applies after "git dupe status" or
+similar (not "git dupe help"). Once content stands at a pre-hidden PATH, run
+"git dupe status" and resolve any exposure warning (e.g. a .gitignore "!" rule)
+before public staging. A PATH listed or below one adds no line (regular .gitdupe
+is still staged unless assumed unchanged); "git dupe add" versions files.
 
 A PATH is literal, relative or absolute, cleaned of ".", "..", and extra or
 trailing slashes. No option is taken; a PATH starting with "-" goes after "--".
