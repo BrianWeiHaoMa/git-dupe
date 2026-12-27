@@ -203,9 +203,23 @@ pub struct Run<'r> {
 }
 
 impl<'r> Run<'r> {
-    /// A run against the public repository, from the user's directory, with every
-    /// stream inherited.
-    pub fn public<W: Into<Word>>(words: impl IntoIterator<Item = W>) -> Run<'r> {
+    /// A public run once `workspace` is located, from the user's directory, with every
+    /// stream inherited: relative `GIT_DIR`/`GIT_WORK_TREE` take the located paths.
+    pub fn public<W: Into<Word>>(
+        workspace: &'r locate::Workspace,
+        words: impl IntoIterator<Item = W>,
+    ) -> Run<'r> {
+        Run::against(
+            Against::PublicLocated {
+                git_directory: workspace.git_directory(),
+                root: workspace.root(),
+            },
+            words,
+        )
+    }
+
+    /// A public run before locating (or outside any repository), from the user's directory.
+    pub fn public_unlocated<W: Into<Word>>(words: impl IntoIterator<Item = W>) -> Run<'r> {
         Run::against(Against::Public, words)
     }
 

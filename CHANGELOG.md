@@ -10,6 +10,20 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ### Fixed
 
+- Post-`locate` public Git runs now replace caller-relative `GIT_DIR` and `GIT_WORK_TREE`
+  values with the absolute public Git directory and workspace root discovered at startup
+  (keeping pre-`locate` resolution, absolute/empty values, relative `GIT_INDEX_FILE` on
+  user-index runs, and `clean`'s working directory intact), so commands such as `git -C
+  notes --work-tree=.. dupe mv ../notes ../journal` that move the occupied working
+  directory still settle against the real workspace and emit immediate exposure warnings.
+- `git dupe mv` now also prints its update hint when moving a parent directory above one
+  or more listed `.gitdupe` paths (offering `git dupe hide` and `git dupe unhide` for the
+  relocated listed descendants, querying only those descendants and destinations so
+  unrelated publicly tracked siblings cause no false move-back, and moving back each
+  affected source operand on a public collision) or moving a subdirectory out of a listed
+  ancestor to an unlisted destination (advising to check what stands at the new place
+  first before `git dupe hide`, leaving the listed ancestor in `.gitdupe`), and now honors
+  `--end-of-options` so listed sources beginning with `-` receive hints.
 - `git dupe clone` now warns once per outermost nested Git checkout directory (untracked
   nested repository or submodule) whenever any written, obstructed, or present privately
   tracked path lies inside it (keeping G2's write set unchanged and staying silent on

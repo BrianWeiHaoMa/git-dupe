@@ -265,11 +265,14 @@ fn ask_with(
         return Ok(Vec::new());
     }
     let run = if users_index {
-        Run::public(["check-ignore", "-v", "-n", "-z", "--stdin"])
+        Run::public(workspace, ["check-ignore", "-v", "-n", "-z", "--stdin"])
             .prefixed(NO_SPARSE_ADVICE)
             .in_the_users_index()
     } else {
-        Run::public(["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"])
+        Run::public(
+            workspace,
+            ["check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"],
+        )
     };
     let run = run
         .from(workspace.root())
@@ -296,8 +299,8 @@ pub fn ignored(workspace: &Workspace, paths: &[&[u8]]) -> Result<BTreeSet<Vec<u8
 
 /// The paths among `paths` that public Git ignores when consulting the index the user's
 /// own command reads (without `--no-index`, reading sparse-excluded `.gitignore` files,
-/// with any relative `GIT_INDEX_FILE` made absolute against the user's directory). Callers
-/// pass only paths with no entry at or below them in that index, because indexed
+/// keeping any relative `GIT_INDEX_FILE` verbatim for Git to resolve against the root).
+/// Callers pass only paths with no entry at or below them in that index, because indexed
 /// `check-ignore` skips such paths.
 pub fn ignored_in_the_users_index(
     workspace: &Workspace,

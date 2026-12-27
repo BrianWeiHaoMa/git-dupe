@@ -39,7 +39,7 @@ pub fn run(
     let at = read.end_of_options().unwrap_or(words.len());
     let sparing = |spared: &[Vec<u8>], arrangement: &Arrangement| {
         let added = patterns::patterns(spared, arrangement, keeper::rule);
-        cleaning(with_patterns(words, at, added))
+        cleaning(workspace, with_patterns(words, at, added))
     };
     let no_ancestors = BTreeSet::new();
     let (excluded, ancestors) = match arrangement {
@@ -74,13 +74,13 @@ pub fn run(
 }
 
 /// `git clean` with the user's `words` alone.
-pub fn run_as_typed(words: &[Vec<u8>]) -> Outcome {
-    outcome_of(cleaning(words.iter().map(Word::from).collect()).start())
+pub fn run_as_typed(workspace: &Workspace, words: &[Vec<u8>]) -> Outcome {
+    outcome_of(cleaning(workspace, words.iter().map(Word::from).collect()).start())
 }
 
-fn cleaning(words: Vec<Word>) -> Run<'static> {
+fn cleaning<'r>(workspace: &'r Workspace, words: Vec<Word>) -> Run<'r> {
     let words = [Word::from("clean")].into_iter().chain(words);
-    Run::public(words)
+    Run::public(workspace, words)
         .prefixed(NO_SPARSE_ADVICE)
         .users_command()
 }
@@ -112,9 +112,11 @@ mod tests {
 
     #[test]
     fn public_clean_carries_sparse_index_advice_and_autocorrect_off_before_clean() {
+        let root = std::env::temp_dir().join("git-dupe-sparing");
+        let workspace = Workspace::at_root(&root);
         let words = [Word::from("-ndx"), Word::from("--"), Word::from("cache")];
         assert_eq!(
-            cleaning(words.into()).assembled_words(),
+            cleaning(&workspace, words.into()).assembled_words(),
             [
                 "-c",
                 "advice.sparseIndexExpanded=false",
@@ -137,7 +139,10 @@ mod tests {
             ([&rule[..], b"/**"].concat(), b"notes/\xff".to_vec()),
         ];
         let words = with_patterns(&[b"-n".to_vec(), b"-X".to_vec()], 2, added);
-        let run = Run::public(words).capture_output().capture_errors().start();
+        let run = Run::public_unlocated(words)
+            .capture_output()
+            .capture_errors()
+            .start();
         match run {
             Err(Failure::NotAName(path)) => assert_eq!(path, b"notes/\xff"),
             _ => assert!(crate::links_and_modes::names_every_byte_string()),

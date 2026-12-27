@@ -547,8 +547,8 @@ const PAGE_EXPLANATIONS: [(&str, &[&str]); 6] = [
             "gets a hint naming git dupe add <path> and git dupe rm <path> for an ordinary filename, and git --literal-pathspecs dupe git add -- <path> or git --literal-pathspecs dupe rm -- <path>",
             "A checkout -m or switch -m (including prefixes of --merge) that moves HEAD with carried conflicts gets the conflict recovery hint ahead of the detached-HEAD hint; when HEAD is detached it notes detachment and names git dupe switch -c <new-branch-name> once conflicts are resolved rather than an immediate git dupe switch -.",
             "A checkout -m given paths re-creates their conflicts and switches no branch: it gets no hint.",
-            "after a git dupe mv that moves a directory .gitdupe lists to a place nothing hides, it names git dupe hide of the new name and then git dupe unhide of the old",
-            "where the project tracks a path under the old name (so hiding the new one could hide a publicly tracked file) or under the new name (which git dupe hide refuses), it names the git dupe mv that moves it back.",
+            "after a git dupe mv that relocates one or more paths .gitdupe lists (moving a listed directory or a parent above them) or moves a subdirectory out of a listed directory, leaving at least one new place that nothing remaining in .gitdupe hides, it names git dupe hide of each new place to hide (advising to check what stands there first when moving a subdirectory out of a listed ancestor) and, where listed paths moved, then git dupe unhide of those old paths, run from the root (leaving any still-needed ancestor listed)",
+            "where the project tracks a path under a moved listed path or partial source (so hiding the new place could hide a publicly tracked file) or under a new place to hide (which git dupe hide refuses), it names the git dupe mv that moves each affected source back.",
         ],
     ),
     (

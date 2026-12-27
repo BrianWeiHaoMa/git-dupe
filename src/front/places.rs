@@ -49,12 +49,15 @@ use crate::runner::{End, Run};
 /// The places of the project that `facts` locate.
 pub fn take(facts: &Facts) -> Result<Places, Outcome> {
     let urls = asked(
-        Run::public([
-            "config",
-            "-z",
-            "--get-regexp",
-            r"^remote\..*\.(url|pushurl)$",
-        ]),
+        Run::against(
+            facts.public(),
+            [
+                "config",
+                "-z",
+                "--get-regexp",
+                r"^remote\..*\.(url|pushurl)$",
+            ],
+        ),
         true,
     )?;
     let mut remotes = Vec::new();
@@ -71,7 +74,7 @@ pub fn take(facts: &Facts) -> Result<Places, Outcome> {
         }
     }
     let listing = asked(
-        Run::public(["worktree", "list", "--porcelain", "-z"]),
+        Run::against(facts.public(), ["worktree", "list", "--porcelain", "-z"]),
         false,
     )?;
     let roots = records::worktree_roots(&listing).ok_or_else(outcome::unreadable)?;

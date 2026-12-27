@@ -150,6 +150,7 @@ mod rename_recipe;
 mod scale;
 mod settle;
 mod settle_failures;
+mod settle_moved_cwd;
 mod sparse_index;
 mod stash;
 mod status;

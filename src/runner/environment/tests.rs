@@ -373,3 +373,167 @@ fn a_lookup_that_folds_names_finds_a_received_git_dir_and_sets_it_back_as_git_di
         }
     );
 }
+
+fn env_var<'e>(env: &'e BTreeMap<OsString, OsString>, name: &str) -> Option<&'e OsString> {
+    env.get(&OsString::from(name))
+}
+
+#[test]
+fn a_located_public_run_replaces_relative_locations_without_consulting_current_dir() {
+    use crate::runner::locate::Workspace;
+
+    let base = std::env::temp_dir().join("git-dupe-env-located");
+    let repo_root = base.join("repo");
+    let main_common = base.join("main/.git");
+    let side_root = base.join("side");
+    let main_ws = Workspace::at_root(&repo_root);
+    let linked_ws = Workspace::linked_at(&main_common, b"side", &side_root);
+    let no_cwd = || Err(io::Error::other("current_dir must not be asked"));
+
+    let main_facts = main_ws.facts();
+    let changes = of(
+        &main_facts.public(),
+        Some(b"check-ignore"),
+        true,
+        false,
+        lookup(&received()),
+        no_cwd,
+    )
+    .expect("located main");
+    let main_git = main_ws.git_directory().to_string_lossy().into_owned();
+    let main_root = main_ws.root().to_string_lossy().into_owned();
+    assert_eq!(
+        self::changes(&applied(changes, received())),
+        named(&[
+            ("GIT_DIR", Some(main_git.as_str())),
+            ("GIT_WORK_TREE", Some(main_root.as_str())),
+            ("GIT_LITERAL_PATHSPECS", None),
+            ("GIT_GLOB_PATHSPECS", None),
+            ("GIT_NOGLOB_PATHSPECS", None),
+            ("GIT_ICASE_PATHSPECS", None),
+        ])
+    );
+
+    // Linked worktree replaces relative `GIT_DIR` with its own `git_directory`, not common.
+    let linked_facts = linked_ws.facts();
+    let linked = applied(
+        of(
+            &linked_facts.public(),
+            Some(b"ls-files"),
+            true,
+            false,
+            lookup(&received()),
+            no_cwd,
+        )
+        .expect("located linked"),
+        received(),
+    );
+    assert_eq!(
+        env_var(&linked, "GIT_DIR"),
+        Some(&linked_ws.git_directory().as_os_str().to_owned())
+    );
+    assert_ne!(
+        env_var(&linked, "GIT_DIR"),
+        Some(&linked_ws.common_directory().as_os_str().to_owned())
+    );
+    assert_eq!(
+        env_var(&linked, "GIT_WORK_TREE"),
+        Some(&linked_ws.root().as_os_str().to_owned())
+    );
+    assert_eq!(env_var(&linked, "GIT_INDEX_FILE"), None);
+
+    // Unlocated `Against::Public` still resolves relative values against `user_directory`.
+    let unlocated = built(&Against::Public, "rev-parse", false, received());
+    assert_eq!(
+        env_var(&unlocated, "GIT_DIR"),
+        Some(&OsString::from(from_the_user(".git")))
+    );
+    assert_eq!(
+        env_var(&unlocated, "GIT_WORK_TREE"),
+        Some(&OsString::from(from_the_user("sub/..")))
+    );
+}
+
+#[test]
+fn a_located_public_run_leaves_absolute_empty_and_user_index_values_intact() {
+    let located = Against::PublicLocated {
+        git_directory: Path::new("/w/repo/.git"),
+        root: Path::new("/w/repo"),
+    };
+    let no_cwd = || Err(io::Error::other("current_dir must not be asked"));
+    let abs_git = std::env::temp_dir().join("other.git").into_os_string();
+    let keep = vec![
+        ("GIT_DIR".into(), abs_git.clone()),
+        ("GIT_WORK_TREE".into(), "".into()),
+        ("GIT_INDEX_FILE".into(), ".git/alt-index".into()),
+    ];
+    let changes = of(
+        &located,
+        Some(b"ls-files"),
+        true,
+        true,
+        lookup(&keep),
+        no_cwd,
+    )
+    .unwrap();
+    assert!(changes.set.is_empty(), "{:?}", changes.set);
+    let env = applied(changes, keep);
+    assert_eq!(env_var(&env, "GIT_DIR"), Some(&abs_git));
+    assert_eq!(env_var(&env, "GIT_WORK_TREE"), Some(&OsString::from("")));
+    assert_eq!(
+        env_var(&env, "GIT_INDEX_FILE"),
+        Some(&OsString::from(".git/alt-index"))
+    );
+
+    let rel = vec![
+        ("GIT_DIR".into(), "../.git".into()),
+        ("GIT_WORK_TREE".into(), "..".into()),
+        ("GIT_INDEX_FILE".into(), ".git/alt-index".into()),
+    ];
+    for (command, users_index) in [
+        (Some(b"ls-files".as_slice()), true),
+        (Some(b"check-ignore".as_slice()), true),
+        (None, false),
+    ] {
+        let changes = of(
+            &located,
+            command,
+            command.is_some(),
+            users_index,
+            lookup(&rel),
+            no_cwd,
+        )
+        .unwrap();
+        let env = applied(changes, rel.clone());
+        assert_eq!(
+            env_var(&env, "GIT_DIR"),
+            Some(&OsString::from("/w/repo/.git"))
+        );
+        assert_eq!(
+            env_var(&env, "GIT_WORK_TREE"),
+            Some(&OsString::from("/w/repo"))
+        );
+        assert_eq!(
+            env_var(&env, "GIT_INDEX_FILE"),
+            Some(&OsString::from(".git/alt-index"))
+        );
+    }
+
+    let folded = |name: &str| {
+        if name.eq_ignore_ascii_case("Git_Dir") {
+            Some("../.git".into())
+        } else if name.eq_ignore_ascii_case("Git_Work_Tree") {
+            Some("..".into())
+        } else {
+            None
+        }
+    };
+    let changes = of(&located, Some(b"check-ignore"), true, false, folded, no_cwd).unwrap();
+    assert_eq!(
+        changes.set,
+        vec![
+            ("GIT_DIR", "/w/repo/.git".into()),
+            ("GIT_WORK_TREE", "/w/repo".into()),
+        ]
+    );
+}

@@ -6,8 +6,10 @@
 //! Windows a received `Git_Dir` is `GIT_DIR` (S20).
 //!
 //! - A **public run** keeps the environment as received, except that a relative
-//!   `GIT_DIR` or `GIT_WORK_TREE` is made absolute against the user's directory, so that
-//!   a run from the root names the same repository; that `GIT_INDEX_FILE` is removed
+//!   `GIT_DIR` or `GIT_WORK_TREE` is replaced, once the workspace is located, by the
+//!   public Git directory or the root that `locate` found, and before that made absolute
+//!   against the user's directory, so that a run from the root or after the working
+//!   directory moves still names the same repository; that `GIT_INDEX_FILE` is removed
 //!   from `ls-files`, which asks which paths are publicly tracked, so that a hook's
 //!   temporary index is never read as the public index (S9), except from a run that reads
 //!   the index the user's own command reads (`clean`'s listing and its indexed
@@ -39,8 +41,16 @@ use std::path::{Path, PathBuf};
 /// Which repository a run is made against.
 #[derive(Clone, Copy)]
 pub enum Against<'p> {
-    /// The public repository, as the received environment and directory name it.
+    /// The public repository before the workspace is located (or outside any repository),
+    /// resolving any relative `GIT_DIR` or `GIT_WORK_TREE` against the user's directory.
     Public,
+    /// The public repository once `locate` has discovered its Git directory and root,
+    /// both absolute: any relative `GIT_DIR` or `GIT_WORK_TREE` is replaced by them
+    /// instead of consulting `current_dir()`.
+    PublicLocated {
+        git_directory: &'p Path,
+        root: &'p Path,
+    },
     /// The private repository: its Git directory and the root, both absolute.
     Private {
         git_directory: &'p Path,
@@ -61,7 +71,7 @@ impl Against<'_> {
             | Against::PrivateWithoutWorkTree { git_directory } => {
                 Some(*git_directory).filter(|directory| directory.is_dir())
             }
-            Against::Public => None,
+            Against::Public | Against::PublicLocated { .. } => None,
         }
     }
 }
@@ -114,28 +124,18 @@ pub fn of(
         changes.removed.push("GIT_CONFIG");
     }
     match against {
-        Against::Public => {
+        Against::Public | Against::PublicLocated { .. } => {
             if own_command == Some(b"ls-files") && !users_index {
                 changes.removed.push("GIT_INDEX_FILE");
             }
-            let mut user_directory = Some(user_directory);
-            let mut known = None;
-            for name in ["GIT_DIR", "GIT_WORK_TREE"] {
-                let Some(value) = received(name) else {
-                    continue;
-                };
-                if value.is_empty() || Path::new(&value).is_absolute() {
-                    continue;
-                }
-                if known.is_none() {
-                    let asked = user_directory.take().expect("asked once");
-                    known = Some(asked()?);
-                }
-                let directory: &Path = known.as_deref().expect("known");
-                changes
-                    .set
-                    .push((name, directory.join(&value).into_os_string()));
-            }
+            let located = match against {
+                Against::PublicLocated {
+                    git_directory,
+                    root,
+                } => Some((*git_directory, *root)),
+                _ => None,
+            };
+            resolve_public_locations(located, received, user_directory, &mut changes.set)?;
         }
         Against::Private {
             git_directory,
@@ -158,6 +158,39 @@ pub fn of(
         }
     }
     Ok(changes)
+}
+
+/// Replaces relative `GIT_DIR` / `GIT_WORK_TREE` with located paths once `locate` has
+/// succeeded, or joins them to `user_directory` before that.
+fn resolve_public_locations(
+    located: Option<(&Path, &Path)>,
+    received: impl Fn(&str) -> Option<OsString>,
+    user_directory: impl FnOnce() -> io::Result<PathBuf>,
+    set: &mut Vec<(&'static str, OsString)>,
+) -> io::Result<()> {
+    let mut user_directory = Some(user_directory);
+    let mut known: Option<PathBuf> = None;
+    for (name, located_path) in [
+        ("GIT_DIR", located.map(|(git_dir, _)| git_dir)),
+        ("GIT_WORK_TREE", located.map(|(_, root)| root)),
+    ] {
+        let Some(value) = received(name) else {
+            continue;
+        };
+        if value.is_empty() || Path::new(&value).is_absolute() {
+            continue;
+        }
+        if let Some(path) = located_path {
+            set.push((name, path.as_os_str().to_owned()));
+            continue;
+        }
+        let directory = match known.as_deref() {
+            Some(directory) => directory,
+            None => known.insert(user_directory.take().expect("asked once")()?),
+        };
+        set.push((name, directory.join(&value).into_os_string()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

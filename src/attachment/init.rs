@@ -133,7 +133,7 @@ fn exists(path: &Path) -> bool {
 fn make(workspace: &Workspace, private: &Path, branch: Option<&[u8]>) -> Result<(), Failed> {
     let branch = match branch {
         Some(branch) => Some(branch.to_vec()),
-        None => public_branch()?,
+        None => public_branch(workspace)?,
     };
     let mut words: Vec<Vec<u8>> = vec!["init".into()];
     if let Some(branch) = branch {
@@ -148,8 +148,8 @@ fn make(workspace: &Workspace, private: &Path, branch: Option<&[u8]>) -> Result<
 
 /// The branch the public repository's `HEAD` names, from one public
 /// `symbolic-ref -q HEAD`, which prints nothing and exits 1 when `HEAD` is detached.
-fn public_branch() -> Result<Option<Vec<u8>>, Failed> {
-    let run = Run::public(["symbolic-ref", "-q", "HEAD"]).capture_output();
+fn public_branch(workspace: &Workspace) -> Result<Option<Vec<u8>>, Failed> {
+    let run = Run::public(workspace, ["symbolic-ref", "-q", "HEAD"]).capture_output();
     let answer = step(run, &[0, 1])?;
     Ok(records::branch_of(&answer.stdout).map(<[u8]>::to_vec))
 }

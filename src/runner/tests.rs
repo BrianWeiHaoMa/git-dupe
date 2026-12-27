@@ -11,7 +11,7 @@ fn an_argument_the_kernel_refuses_is_the_too_long_outcome_and_nothing_runs() {
     // the whole command line.
     let argument = "a".repeat(2 * 1024 * 1024);
     for captured in [false, true] {
-        let mut run = Run::public([argument.as_str()]);
+        let mut run = Run::public_unlocated([argument.as_str()]);
         if captured {
             run = run.capture_output().capture_errors();
         }
@@ -84,7 +84,7 @@ fn a_runs_own_variable_reaches_its_git_alone_over_the_value_received() {
         finished.stdout
     };
     let alias = format!("alias.print=!printf %s \"${name}\"");
-    let print = || Run::public(["-c", alias.as_str(), "print"]);
+    let print = || Run::public_unlocated(["-c", alias.as_str(), "print"]);
     let received = std::env::var_os(name).unwrap_or_default();
     let mut own = received.clone();
     own.push("-elsewhere");
@@ -100,12 +100,12 @@ fn fed_input_larger_than_a_pipe_reaches_git_whole_while_its_output_is_read() {
     // `hash-object --stdin` answers only after reading all of its input; `-w` is
     // absent, so nothing is written.
     let input = vec![b'x'; 4 * 1024 * 1024];
-    let fed = Run::public(["hash-object", "--stdin"])
+    let fed = Run::public_unlocated(["hash-object", "--stdin"])
         .feed(input.clone())
         .capture_output()
         .start()
         .expect("a run");
-    let told = Run::public(["hash-object", "--stdin"])
+    let told = Run::public_unlocated(["hash-object", "--stdin"])
         .feed([&input[..], b"y"].concat())
         .capture_output()
         .start()
@@ -122,7 +122,7 @@ fn a_fed_run_killed_by_a_signal_ends_by_the_signal_whatever_it_read() {
     }
     // The alias kills the `git` that runs it before anything reads the input, so the
     // input, larger than a pipe holds, cannot be written whole.
-    let fed = Run::public(["-c", "alias.die=!kill -TERM $PPID", "die"])
+    let fed = Run::public_unlocated(["-c", "alias.die=!kill -TERM $PPID", "die"])
         .feed(vec![b'x'; 4 * 1024 * 1024])
         .capture_output()
         .capture_errors()
@@ -140,14 +140,14 @@ fn a_status_is_its_signal_or_the_low_byte_of_its_code() {
     assert_eq!(low_byte(1), 1);
     for code in ["137", "1"] {
         let alias = format!("alias.ended=!exit {code}");
-        let run = Run::public(["-c", alias.as_str(), "ended"]).start();
+        let run = Run::public_unlocated(["-c", alias.as_str(), "ended"]).start();
         assert_eq!(
             run.expect("a run").end,
             End::Code(code.parse().expect("a number"))
         );
     }
     if signals() {
-        let run = Run::public(["-c", "alias.die=!kill -TERM $PPID", "die"]).start();
+        let run = Run::public_unlocated(["-c", "alias.die=!kill -TERM $PPID", "die"]).start();
         assert_eq!(run.expect("a run").end, End::Signal(15));
     }
 }
@@ -180,7 +180,11 @@ fn a_word_that_is_no_name_ends_the_run_naming_its_path_and_it_is_not_spawned() {
         Word::from("--"),
         Word::naming([&b":(top,literal)"[..], path].concat(), path),
     ];
-    match Run::public(words).capture_output().capture_errors().start() {
+    match Run::public_unlocated(words)
+        .capture_output()
+        .capture_errors()
+        .start()
+    {
         Err(Failure::NotAName(named)) => {
             assert!(!names_every_byte_string());
             assert_eq!(named, path);
@@ -196,9 +200,9 @@ fn a_plain_word_names_itself_and_a_variable_crosses_as_a_word_does() {
     if names_every_byte_string() {
         return;
     }
-    let word = Run::public([&b"\xff"[..]]).command().map(|_| ());
+    let word = Run::public_unlocated([&b"\xff"[..]]).command().map(|_| ());
     assert!(matches!(word, Err(Failure::NotAName(named)) if named == b"\xff"));
-    let variable = Run::public(["version"]).variable("GIT_NAMESPACE", &b"x\xff"[..]);
+    let variable = Run::public_unlocated(["version"]).variable("GIT_NAMESPACE", &b"x\xff"[..]);
     let variable = variable.command().map(|_| ());
     assert!(matches!(variable, Err(Failure::NotAName(named)) if named == b"x\xff"));
 }

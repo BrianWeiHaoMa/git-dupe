@@ -205,15 +205,33 @@ fn no_hint_follows_a_move_that_left_nothing_listed_unhidden() {
         // A privately tracked file no line lists stays hidden by being tracked.
         let file = unhinted(s, &root, &["mv", "todo.txt", "done.txt"]);
         assert_eq!(file.end, End::Code(0), "{file:?}");
-        // Inside a listed directory, the listing still hides it.
+        // Inside a listed directory, the listing still hides both files and subdirectories.
         let inside = unhinted(s, &root, &["mv", "notes/saved.md", "notes/kept.md"]);
         assert_eq!(inside.end, End::Code(0), "{inside:?}");
-        // A directory below a listed one is no line of `.gitdupe`: no listing moves with
-        // it, and no `unhide` of it is named.
+        // Moving a single tracked file out of a listed directory leaves it privately tracked.
+        write(&root, "notes/one.md", b"one\n");
+        private_add(s, &root, "notes/one.md");
+        let single_file = unhinted(s, &root, &["mv", "notes/one.md", "done.md"]);
+        assert_eq!(single_file.end, End::Code(0), "{single_file:?}");
         write(&root, "notes/nested/n.md", b"n\n");
         dupe_succeeds(s, &root, &["add", "notes/nested/n.md"]);
-        let below = unhinted(s, &root, &["mv", "notes/nested", "elsewhere"]);
-        assert_eq!(below.end, End::Code(0), "{below:?}");
+        let moved_inside = unhinted(s, &root, &["mv", "notes/nested", "notes/relocated"]);
+        assert_eq!(moved_inside.end, End::Code(0), "{moved_inside:?}");
+        // Moving a subdirectory out of a listed directory into another remaining listed
+        // directory stays covered and silent.
+        write(&root, "archive/old.md", b"old\n");
+        dupe_succeeds(s, &root, &["hide", "archive/"]);
+        let into_listed = unhinted(s, &root, &["mv", "notes/relocated", "archive"]);
+        assert_eq!(into_listed.end, End::Code(0), "{into_listed:?}");
+        // Moving a parent of listed paths into a remaining listed directory stays silent.
+        write(&root, "local/sub/s.md", b"s\n");
+        dupe_succeeds(s, &root, &["add", "local/sub/"]);
+        let parent_into_listed = unhinted(s, &root, &["mv", "local", "archive"]);
+        assert_eq!(
+            parent_into_listed.end,
+            End::Code(0),
+            "{parent_into_listed:?}"
+        );
         // A dry run moves nothing.
         for words in [
             &["mv", "-n", "notes", "journal"][..],
@@ -227,9 +245,7 @@ fn no_hint_follows_a_move_that_left_nothing_listed_unhidden() {
         let failed = unhinted(s, &root, &["mv", "nosuch", "journal"]);
         assert_ne!(failed.end, End::Code(0), "{failed:?}");
         unhinted(s, &root, &["mv", "-h"]);
-        // Into a directory another line hides, it stays hidden.
-        write(&root, "archive/old.md", b"old\n");
-        dupe_succeeds(s, &root, &["hide", "archive/"]);
+        // Into a directory another line hides, a listed directory itself stays hidden.
         let hidden = unhinted(s, &root, &["mv", "notes", "archive"]);
         assert_eq!(hidden.end, End::Code(0), "{hidden:?}");
     });
@@ -345,5 +361,234 @@ fn the_list_costs_no_git_run_while_gitdupe_stands_on_disk() {
             End::Code(0),
             &[&listing],
         );
+
+        // Moving a parent of listed descendants queries only the moved listed descendants
+        // and mapped destinations, never the parent itself (G22, Holds/G19 entry 10).
+        let root = fixture(s, "workspace-7b");
+        write(&root, "local/notes/a.md", b"a\n");
+        dupe_succeeds(s, &root, &["add", "local/notes/"]);
+        write(&root, "local/public.txt", b"pub\n");
+        s.git(["add", "local/public.txt"]).from(&root).succeeds();
+        s.commit_public(&root);
+        let parent_places = [":(top,literal)local/notes", ":(top,literal)mine/notes"];
+        let parent_listing = [PUBLIC_LISTING, &parent_places].concat();
+        asked_after(
+            s,
+            &root,
+            &["mv", "local", "mine"],
+            End::Code(0),
+            &[&parent_listing],
+        );
+
+        // Moving a partial subdirectory queries only the partial source and new place.
+        let root = fixture(s, "workspace-7c");
+        write(&root, "notes/design/spec.md", b"spec\n");
+        dupe_succeeds(s, &root, &["add", "notes/design/spec.md"]);
+        let partial_places = [":(top,literal)notes/design", ":(top,literal)journal"];
+        let partial_listing = [PUBLIC_LISTING, &partial_places].concat();
+        asked_after(
+            s,
+            &root,
+            &["mv", "notes/design", "journal"],
+            End::Code(0),
+            &[&partial_listing],
+        );
+    });
+}
+
+#[test]
+fn moving_a_parent_of_listed_descendants_hints_descendants_without_spurious_sibling_collision() {
+    under_each_release(|s| {
+        let root = fixture(s, "workspace-12");
+        write(&root, "local/notes/a.md", b"a\n");
+        write(&root, "local/plans/p.md", b"p\n");
+        dupe_succeeds(s, &root, &["add", "local/notes/", "local/plans/"]);
+        private_commit(s, &root);
+        write(&root, "local/notes/loose.md", b"loose\n");
+        // An unrelated publicly tracked sibling outside the listed descendants must not
+        // trigger a move-back.
+        write(&root, "local/public.txt", b"public\n");
+        s.git(["add", "local/public.txt"]).from(&root).succeeds();
+        s.commit_public(&root);
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "local", "mine"],
+            &[
+                b"'git dupe hide -- mine/notes mine/plans'",
+                b"'git dupe unhide -- local/notes local/plans'",
+            ],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        let commands = named_commands(&hint_line(&moved));
+        assert_eq!(
+            commands,
+            [
+                "git dupe hide -- mine/notes mine/plans",
+                "git dupe unhide -- local/notes local/plans",
+            ]
+        );
+        assert!(publicly_seen(s, &root, "mine/notes/loose.md"));
+        run_as_written(s, &root, &commands);
+        assert!(!publicly_seen(s, &root, "mine/notes/"));
+        assert_eq!(gitdupe_lines(&root), ["notes", "mine/notes", "mine/plans"]);
+
+        // When a publicly tracked file lies inside a moved listed descendant, the move-back
+        // names the source operand (`mine` -> `local`), never the descendant path.
+        let root = fixture(s, "workspace-13");
+        write(&root, "local/notes/a.md", b"a\n");
+        dupe_succeeds(s, &root, &["add", "local/notes/"]);
+        private_commit(s, &root);
+        write(&root, "local/notes/shared.md", b"shared\n");
+        s.git(["add", "-f", "local/notes/shared.md"])
+            .from(&root)
+            .succeeds();
+        s.commit_public(&root);
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "local", "mine"],
+            &[b"'git dupe mv -- mine local'", b"run from the root"],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        let commands = named_commands(&hint_line(&moved));
+        assert_eq!(commands, ["git dupe mv -- mine local"]);
+        run_as_written(s, &root, &commands);
+        assert_eq!(
+            fs::read(root.join("local/notes/shared.md")).unwrap(),
+            b"shared\n"
+        );
+
+        // Even when one moved listed descendant's destination is already covered by another
+        // listing, a publicly tracked file under that moved `[L_i]` still triggers move-back.
+        let root = fixture(s, "workspace-13b");
+        write(&root, "a/keep/k.md", b"k\n");
+        write(&root, "a/sub/s.md", b"s\n");
+        dupe_succeeds(s, &root, &["add", "a/keep/", "a/sub/"]);
+        dupe_succeeds(s, &root, &["hide", "dest/a/keep"]);
+        private_commit(s, &root);
+        write(&root, "dest/placeholder.txt", b"p\n");
+        write(&root, "a/keep/public.md", b"pub\n");
+        s.git(["add", "-f", "a/keep/public.md"])
+            .from(&root)
+            .succeeds();
+        s.commit_public(&root);
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "a", "dest"],
+            &[b"'git dupe mv -- dest/a a'", b"run from the root"],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        run_as_written(s, &root, &named_commands(&hint_line(&moved)));
+        assert_eq!(fs::read(root.join("a/keep/public.md")).unwrap(), b"pub\n");
+    });
+}
+
+#[test]
+fn moving_a_partial_subtree_out_of_a_listed_ancestor_hides_new_place_and_keeps_ancestor() {
+    under_each_release(|s| {
+        let root = fixture(s, "workspace-14");
+        write(&root, "notes/design/spec.md", b"spec\n");
+        dupe_succeeds(s, &root, &["add", "notes/design/spec.md"]);
+        private_commit(s, &root);
+        write(&root, "notes/design/rough.md", b"rough\n");
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "notes/design", "journal"],
+            &[
+                b"check what stands at journal first",
+                b"'git dupe hide -- journal'",
+                b"run from the root",
+            ],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        let hint = hint_line(&moved);
+        let text = String::from_utf8(hint.clone()).unwrap();
+        assert!(!text.contains("unhide"), "{text}");
+        let commands = named_commands(&hint);
+        assert_eq!(commands, ["git dupe hide -- journal"]);
+        assert!(publicly_seen(s, &root, "journal/rough.md"));
+        run_as_written(s, &root, &commands);
+        assert!(!publicly_seen(s, &root, "journal/"));
+        assert_eq!(gitdupe_lines(&root), ["notes", "journal"]);
+        write(&root, "notes/still-hidden.md", b"ok\n");
+        assert!(!publicly_seen(s, &root, "notes/"));
+
+        // A public collision under a partial source or new place offers move-back.
+        let root = fixture(s, "workspace-15");
+        write(&root, "notes/design/spec.md", b"spec\n");
+        dupe_succeeds(s, &root, &["add", "notes/design/spec.md"]);
+        private_commit(s, &root);
+        write(&root, "journal/pub.md", b"pub\n");
+        s.git(["add", "journal/pub.md"]).from(&root).succeeds();
+        s.commit_public(&root);
+        fs::remove_dir_all(root.join("journal")).unwrap();
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "notes/design", "journal"],
+            &[b"'git dupe mv -- journal notes/design'"],
+        );
+        let commands = named_commands(&hint_line(&moved));
+        assert_eq!(commands, ["git dupe mv -- journal notes/design"]);
+        run_as_written(s, &root, &commands);
+        assert!(root.join("notes/design/spec.md").exists());
+    });
+}
+
+#[test]
+fn mv_end_of_options_and_mixed_multi_source_moves_hint_accurately() {
+    under_each_release(|s| {
+        // `--end-of-options` ends option parsing so `-old` and `-n` are source operands.
+        let root = fixture(s, "workspace-16");
+        write(&root, "-old/a.md", b"a\n");
+        dupe_succeeds(s, &root, &["add", "--", "-old/"]);
+        private_commit(s, &root);
+        write(&root, "-old/loose.md", b"loose\n");
+
+        let dry = unhinted(s, &root, &["mv", "-n", "--end-of-options", "-old", "new"]);
+        assert_eq!(dry.end, End::Code(0), "{dry:?}");
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "--end-of-options", "-old", "new"],
+            &[b"'git dupe hide -- new'", b"'git dupe unhide -- -old'"],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        run_as_written(s, &root, &named_commands(&hint_line(&moved)));
+        assert!(!publicly_seen(s, &root, "new/"));
+        assert_eq!(gitdupe_lines(&root), ["notes", "new"]);
+
+        // Mixed partial (b) + listed (a) multi-source move hides both new places, unhides
+        // only the moved listed path, and keeps the partial source's ancestor listed.
+        let root = fixture(s, "workspace-17");
+        write(&root, "notes/design/spec.md", b"spec\n");
+        dupe_succeeds(s, &root, &["add", "notes/design/spec.md"]);
+        write(&root, "plans/p.md", b"p\n");
+        dupe_succeeds(s, &root, &["add", "plans/"]);
+        private_commit(s, &root);
+        write(&root, "box/kept.md", b"kept\n");
+
+        let moved = hinted(
+            s,
+            &root,
+            &["mv", "notes/design", "plans", "box"],
+            &[
+                b"check what stands at box/design first",
+                b"'git dupe hide -- box/design box/plans'",
+                b"'git dupe unhide -- plans'",
+            ],
+        );
+        assert_eq!(moved.end, End::Code(0), "{moved:?}");
+        run_as_written(s, &root, &named_commands(&hint_line(&moved)));
+        assert_eq!(gitdupe_lines(&root), ["notes", "box/design", "box/plans"]);
     });
 }

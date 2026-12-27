@@ -91,7 +91,7 @@ pub fn read(words: &[Vec<u8>]) -> Asked<'_> {
 /// places such a Git can fail; `words` are every word after `clone`, each compared with
 /// the public places.
 pub fn run(workspace: &Workspace, words: &[Vec<u8>], url: &[u8], branch: Option<&[u8]>) -> Outcome {
-    git_version::warn_when_too_old();
+    git_version::warn_when_too_old(workspace);
     let places = match places::take(&workspace.facts()) {
         Ok(places) => places,
         Err(ended) => return ended,

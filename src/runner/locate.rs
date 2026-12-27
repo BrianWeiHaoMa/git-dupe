@@ -78,7 +78,7 @@ pub enum NotLocated {
 /// Locates the workspace. `for_attaching` also asks whether it is a submodule checkout,
 /// which only a command that attaches needs to know.
 pub fn locate(for_attaching: bool) -> Result<Workspace, NotLocated> {
-    let run = Run::public(words(for_attaching))
+    let run = Run::public_unlocated(words(for_attaching))
         .capture_output()
         .capture_errors()
         .start()
@@ -225,6 +225,7 @@ impl Workspace {
     pub fn facts(&self) -> Facts {
         Facts {
             root: self.root.clone(),
+            public_git_directory: Some(self.git_directory.clone()),
             common_directory: self.common_directory.clone(),
             outside: self
                 .prefix
@@ -373,14 +374,12 @@ fn path_of(path: &[u8]) -> Option<PathBuf> {
     bytes::owned(path.to_vec()).map(PathBuf::from)
 }
 
-/// Where a destination is compared from (`Holds/G18`), all absolute: the root a relative
-/// destination is read from, the common Git directory that holds `worktrees/`, and the
-/// user's directory where a relative destination is also read from when it lies outside
-/// the root (`outside`; it may be the root itself, which reads the same). And `home`, the
-/// value of `HOME` as received, which may be anything: Git reads a destination's leading
-/// `~` from it, and none when it is unset (S13).
+/// Where a destination is compared from (`Holds/G18`), all absolute: the root, the common
+/// Git directory holding `worktrees/`, the user's directory when outside the root, `HOME`
+/// as received (S13), and the located public Git directory when built from a `Workspace`.
 pub struct Facts {
     root: PathBuf,
+    public_git_directory: Option<PathBuf>,
     common_directory: PathBuf,
     outside: Option<PathBuf>,
     home: Option<OsString>,
@@ -391,14 +390,21 @@ impl Facts {
         &self.root
     }
 
+    pub fn public(&self) -> Against<'_> {
+        self.public_git_directory
+            .as_deref()
+            .map_or(Against::Public, |git_directory| Against::PublicLocated {
+                git_directory,
+                root: &self.root,
+            })
+    }
+
     pub fn common_directory(&self) -> &Path {
         &self.common_directory
     }
-
     pub fn outside(&self) -> Option<&Path> {
         self.outside.as_deref()
     }
-
     pub fn home(&self) -> Option<&OsStr> {
         self.home.as_deref()
     }
@@ -481,6 +487,7 @@ impl Unlocated {
                 .parent()
                 .unwrap_or(common_directory)
                 .to_path_buf(),
+            public_git_directory: None,
             common_directory: common_directory.clone(),
             outside: env::current_dir().ok(),
             home: env::var_os("HOME"),

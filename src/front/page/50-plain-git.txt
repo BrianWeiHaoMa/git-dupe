@@ -172,10 +172,16 @@ dupe switch -c <new-branch-name> once conflicts are resolved rather than an
 immediate git dupe switch -. A checkout -m given paths re-creates their
 conflicts and switches no branch: it gets no hint.
 
-One hint answers no message of Git's: after a git dupe mv that moves a
-directory .gitdupe lists to a place nothing hides, it names git dupe hide of
-the new name and then git dupe unhide of the old, run from the root, which
-move the listing with it, or, where a name holds *, ?, or [, the edit of
-.gitdupe that does; where the project tracks a path under the old name (so
-hiding the new one could hide a publicly tracked file) or under the new name
-(which git dupe hide refuses), it names the git dupe mv that moves it back.
+One hint answers no message of Git's: after a git dupe mv that relocates one
+or more paths .gitdupe lists (moving a listed directory or a parent above
+them) or moves a subdirectory out of a listed directory, leaving at least one
+new place that nothing remaining in .gitdupe hides, it names git dupe hide of
+each new place to hide (advising to check what stands there first when moving
+a subdirectory out of a listed ancestor) and, where listed paths moved, then
+git dupe unhide of those old paths, run from the root (leaving any
+still-needed ancestor listed), or, where one of those paths holds *, ?, or [,
+the edit of .gitdupe that adds the new places and removes any moved ones, and
+git dupe add -- .gitdupe; where the project tracks a path under a moved listed
+path or partial source (so hiding the new place could hide a publicly tracked
+file) or under a new place to hide (which git dupe hide refuses), it names
+the git dupe mv that moves each affected source back.

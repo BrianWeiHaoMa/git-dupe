@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn a_tracked_path_that_is_no_name_refuses_the_run_naming_the_path_and_not_its_exclusion() {
         let exclusion = exclusion(&std::env::temp_dir(), b"docs/\xff");
-        let run = Run::public(
+        let run = Run::public_unlocated(
             ["ls-files", "--"]
                 .map(Word::from)
                 .into_iter()

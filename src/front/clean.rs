@@ -160,7 +160,7 @@ pub fn clean(workspace: &Workspace, read: &Read, words: &[Vec<u8>]) -> Outcome {
     // After the refusals, which hold in every form: Git refuses these words before it
     // deletes anything, and a pattern of git-dupe's after them would be their value.
     if read.lacking_a_value() == Some(&EXCLUDE) {
-        return sparing::run_as_typed(words);
+        return sparing::run_as_typed(workspace, words);
     }
     let nested = patterns::nested(&holding_git, &tracked);
     let spared = patterns::spared(region, &nested);
@@ -210,10 +210,10 @@ fn tracked(
         return Ok(BTreeSet::new());
     }
     let query: Vec<Vec<u8>> = query.iter().cloned().collect();
-    keeper::tracked_in_the_users_index(&query).map_err(|failed| match failed {
+    keeper::tracked_in_the_users_index(workspace, &query).map_err(|failed| match failed {
         Failed::TooLong(count) => way_out::refuse(workspace, hidden, count, &held, |directories| {
             let once = hide::once_hidden(&query, directories);
-            keeper::tracked_in_the_users_index(&once).is_ok()
+            keeper::tracked_in_the_users_index(workspace, &once).is_ok()
         }),
         failed => outcome::failed(failed),
     })
@@ -254,22 +254,25 @@ fn ignored_ancestors(
             tracked
         } else {
             let mut combined = tracked.clone();
-            combined.extend(keeper::tracked_in_the_users_index(&missing).map_err(outcome::failed)?);
+            combined.extend(
+                keeper::tracked_in_the_users_index(workspace, &missing).map_err(outcome::failed)?,
+            );
             extra = combined;
             &extra
         }
     };
     let (indexed, no_index) = patterns::split_ancestors(&asked, ancestor_tracked);
     if check_missing_gitignore {
-        let root_gitignore_missing =
-            if no_index.is_empty() || readable_regular_file_at(root, b".gitignore") {
-                false
-            } else {
-                let root_tracked =
-                    keeper::tracked_in_the_users_index_literal(&[b".gitignore".to_vec()])
-                        .map_err(outcome::failed)?;
-                root_tracked.contains(b".gitignore".as_slice())
-            };
+        let root_gitignore_missing = if no_index.is_empty()
+            || readable_regular_file_at(root, b".gitignore")
+        {
+            false
+        } else {
+            let root_tracked =
+                keeper::tracked_in_the_users_index_literal(workspace, &[b".gitignore".to_vec()])
+                    .map_err(outcome::failed)?;
+            root_tracked.contains(b".gitignore".as_slice())
+        };
         if let Some((ancestor, ignore)) = patterns::missing_gitignore(
             &asked,
             &no_index,

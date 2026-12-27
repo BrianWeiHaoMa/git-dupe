@@ -63,7 +63,7 @@ pub fn read(words: &[Vec<u8>]) -> Asked<'_> {
 /// completes an attachment, and says so in one `hint:` where the workspace was attached
 /// before the command. Settle follows in the sequence, whatever this returns.
 pub fn run(workspace: &Workspace, branch: Option<&[u8]>) -> Outcome {
-    git_version::warn_when_too_old();
+    git_version::warn_when_too_old(workspace);
     match attachment::init(workspace, branch) {
         Ok(initialized) => {
             if workspace.attached() {

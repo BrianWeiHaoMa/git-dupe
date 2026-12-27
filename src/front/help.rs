@@ -170,7 +170,7 @@ fn about(command: &[u8]) -> Outcome {
     }
     // Any other word is Git's to explain, with the streams it needs for its viewer and
     // with its own end.
-    match Run::public(["help".as_bytes(), command]).start() {
+    match Run::public_unlocated(["help".as_bytes(), command]).start() {
         Ok(run) => Outcome::Git(run.end),
         Err(failure) => outcome::not_started(failure),
     }

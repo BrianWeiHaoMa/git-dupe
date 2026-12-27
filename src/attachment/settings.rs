@@ -169,7 +169,7 @@ pub fn set(
 ) -> Result<(), Failed> {
     let mut copied = Vec::new();
     for key in COPIED {
-        if let Some(value) = public_local(key)? {
+        if let Some(value) = public_local(workspace, key)? {
             copied.push(("--local", key, value));
         }
     }
@@ -235,9 +235,9 @@ fn takes_from_an_include(with: &[u8], without: &[u8]) -> BTreeSet<Vec<u8>> {
 /// The value of `key` in the public repository's local configuration, from one public
 /// `config -z --local --includes --get`, whose exit 1 means it is not set there. Without
 /// `--includes`, Git reads `--local` as the one file and skips what it includes.
-fn public_local(key: &str) -> Result<Option<Vec<u8>>, Failed> {
+fn public_local(workspace: &Workspace, key: &str) -> Result<Option<Vec<u8>>, Failed> {
     let words = ["config", "-z", "--local", "--includes", "--get", key];
-    let run = Run::public(words).capture_output();
+    let run = Run::public(workspace, words).capture_output();
     let answer = step(run, &[0, 1])?;
     if answer.end != End::Code(0) {
         return Ok(None);

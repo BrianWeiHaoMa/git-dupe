@@ -1,40 +1,22 @@
-//! The hint after a `git dupe mv` that moved a directory `.gitdupe` lists (`Holds/G19`,
-//! G25): Git moves the directory with every file in it, and `.gitdupe` goes on listing the
-//! old name, so that what the private repository does not track under the new name is
-//! visible to public Git and missing from `git dupe status`. The hint names the two
-//! commands that move the listing with it, `git dupe hide` of the new name and then
-//! `git dupe unhide` of the old one; the manual page gives the order that exposes nothing.
+//! The hint after a `git dupe mv` that moves a listed directory, a parent of listed paths,
+//! or a subdirectory out of a listed ancestor to a place nothing remaining in `.gitdupe`
+//! hides (`Holds/G19` entry 10, G25).
 //!
-//! What the code below cannot show:
-//!
-//! - It answers no advice of Git's, so it is decided from the words, the run's end, the
-//!   list, the public index, and `lstat`, never from Git's text (R5): after a run that
-//!   exited 0, for each source operand that `.gitdupe` lists as it is, that stood before
-//!   the run and stands no more, and whose new place, where nothing stood before the run,
-//!   is a directory, at or below no listed path. A dry run, a help request before `--`,
-//!   and a run that did not exit 0 get none, and `git dupe git mv` never comes here (G20).
-//!   A source below a listed directory stays hidden by it, and a new place at or below a
-//!   listed path is hidden already: neither is named. A source a `mv -k` skipped still
-//!   stands, or never stood, and is not named either.
-//! - Git's reading of the words is followed only as far as the hint needs: no option of
-//!   `mv` takes a value, so a dashed word before `--` other than `-` is an option, and every
-//!   other word an operand, the last one the destination. Where the destination stood as
-//!   a directory before the run, or several sources were given, Git moved each source into
-//!   it under its last component. A dry run is `--dry-run` or a prefix of it Git reads as
-//!   one, or a word of short options holding `n`, unless a later `--no-dry-run`, or a
-//!   prefix of it Git reads as one, undoes it.
-//! - The list is the keeper's, read once after the run, which runs Git only where nothing
-//!   stands at `.gitdupe` and its staged version is read; where a listed directory moved,
-//!   one public listing under both the old and the new places follows (G22). Every other
-//!   question is an `lstat` of a path the words name.
-//! - Where the project's Git tracks a path at or below an old place (which moved with the
-//!   directory) or a new place (which `hide` refuses, G11), the hint names instead the
-//!   `git dupe mv` of each new place back to its old name, which the list still hides.
-//! - The paths are root-relative and the commands are to be run from the root, as settle's
-//!   remedies say of theirs, each path written after `--` as `offered` and `shell_word`
-//!   write an operand. A path holding `*`, `?`, or `[`, which `hide` and `unhide` refuse as
-//!   a pattern (G11), has no such form: where one is among them, the hint names the edit
-//!   of `.gitdupe` instead, and `git dupe add -- .gitdupe` to stage it.
+//! - Decided from the words, the run's end, `.gitdupe`, the public index, and `lstat`,
+//!   never Git's text (R5): after exit 0, for each source that stood before and stands no
+//!   more whose new place held nothing before and holds a directory after (no dry run,
+//!   help before `--`/`--end-of-options`, failed run, `mv -k` skip, or `git dupe git mv`).
+//! - No option of `mv` takes a value, so a dashed word before `--`/`--end-of-options`
+//!   other than `-` is an option and the last operand is the destination; `--dry-run`
+//!   (prefix >= 3) or short `n` sets dry-run until a later `--no-dry-run` (prefix >= 6).
+//! - Each listed path at or below a moved source goes to the deepest such source; remaining
+//!   listed paths are `.gitdupe` minus all moved listed paths. Case (a) hides uncovered
+//!   mapped `[L_i]` and unhides `L_i`; case (b) hides the new place of a source strictly
+//!   below a listed ancestor without unhiding it, advising to check what stands there first.
+//! - `.gitdupe` is read only when a directory moved; if any path to hide exists, one
+//!   bounded public listing under moved `[L_i]`, partial sources of (b), and paths to hide
+//!   follows (G22, `Composition/Keeper`). Any hit moves affected source operands back;
+//!   otherwise paths holding `*`, `?`, or `[` fall back to editing `.gitdupe` (G11).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -54,73 +36,118 @@ struct Move {
     to: Vec<u8>,
 }
 
+/// One moved source directory that leaves at least one path to hide.
+#[derive(Debug, PartialEq, Eq)]
+struct Affected<'m> {
+    source: &'m Move,
+    kind: AffectedKind,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AffectedKind {
+    /// Case (a): all moved listed paths `[L_i]` claimed by this source, plus the uncovered
+    /// `(L_i, mapped)` pairs to unhide/hide.
+    Listed {
+        moved: Vec<Vec<u8>>,
+        pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    },
+    /// Case (b): a subdirectory moved out of a listed ancestor; `source.to` is to hide
+    /// while the ancestor stays listed.
+    Partial,
+}
+
+impl Affected<'_> {
+    /// `(old_path, new_path_to_hide)` pairs for this affected source.
+    fn pairs(&self) -> Vec<(&[u8], &[u8])> {
+        match &self.kind {
+            AffectedKind::Listed { pairs, .. } => pairs
+                .iter()
+                .map(|(old, new)| (old.as_slice(), new.as_slice()))
+                .collect(),
+            AffectedKind::Partial => vec![(&self.source.from, &self.source.to)],
+        }
+    }
+
+    /// Old paths checked in the public listing: all moved `[L_i]` for (a), or the partial
+    /// source for (b) (`Holds/G19` entry 10).
+    fn checked_old(&self) -> Vec<&[u8]> {
+        match &self.kind {
+            AffectedKind::Listed { moved, .. } => moved.iter().map(Vec::as_slice).collect(),
+            AffectedKind::Partial => vec![&self.source.from],
+        }
+    }
+}
+
 /// What a `mv` may have moved, decided from its words and from what stood at its
 /// destination before the run.
 pub struct Then(Vec<Move>);
 
 /// What the run of `words`, the command word first, may move in `workspace`: each source
-/// that stands, to a new place where nothing stands, before the run.
+/// that stands, to a new place where nothing stands, before the run (deduplicated by source).
 pub fn before(words: &[Vec<u8>], workspace: &Workspace) -> Then {
     let root = workspace.root();
+    let mut seen = BTreeSet::new();
     let mut found = moves(words, workspace.prefix(), root, |path| {
         locate::directory_at(root, path)
     });
-    found.retain(|moved| locate::present(root, &moved.from) && !locate::present(root, &moved.to));
+    found.retain(|moved| {
+        locate::present(root, &moved.from)
+            && !locate::present(root, &moved.to)
+            && seen.insert(moved.from.clone())
+    });
     Then(found)
 }
 
-/// Whether public Git tracks a path at or below any moved directory's old or new place.
+/// Whether public Git tracks a path at or below any moved listed path, partial source, or
+/// path to hide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PublicCollision {
     None,
-    /// Public Git tracks a path under at least one new place (`hide` refuses it).
+    /// Public Git tracks a path under at least one path to hide (`hide` refuses it).
     AtNew,
-    /// Public Git tracks a path under an old place (moved with the directory) and none
-    /// under any new place: hiding the new place would hide the moved public file.
+    /// Public Git tracks a path under a moved listed path or partial source and none under
+    /// any path to hide: hiding the new place could hide a publicly tracked file.
     AtOld,
     /// Public Git tracks paths under both old and new places.
     Both,
 }
 
-/// Writes the hint after a run that ended as `ended`, where it moved a listed directory to
-/// a place nothing hides; a listing that fails gives none.
+/// Writes the hint after a run that ended as `ended`, where it moved a directory leaving
+/// at least one path to hide; a listing that fails or does not fit gives none (G23).
 pub fn after(then: Then, ended: &Outcome, workspace: &Workspace) {
     if then.0.is_empty() || !matches!(ended, Outcome::Git(End::Code(0))) {
         return;
     }
-    let listed: BTreeSet<Vec<u8>> = keeper::listed_paths(workspace).into_iter().collect();
-    let moved = unlisted_moves(&then.0, &listed, workspace.root());
-    if moved.is_empty() {
+    let root = workspace.root();
+    let moved_dirs: Vec<&Move> = then
+        .0
+        .iter()
+        .filter(|moved| {
+            !locate::present(root, &moved.from) && locate::directory_at(root, &moved.to)
+        })
+        .collect();
+    if moved_dirs.is_empty() {
         return;
     }
-    let places: Vec<Vec<u8>> = moved
-        .iter()
-        .flat_map(|moved| [moved.from.clone(), moved.to.clone()])
-        .collect();
-    let Ok(tracked) = keeper::publicly_tracked_for_a_hint(workspace, &places) else {
+    let listed: BTreeSet<Vec<u8>> = keeper::listed_paths(workspace).into_iter().collect();
+    if listed.is_empty() {
+        return;
+    }
+    let affected = affected_moves(&moved_dirs, &listed);
+    if affected.is_empty() {
+        return;
+    }
+    let query = query_paths(&affected);
+    let Ok(tracked) = keeper::publicly_tracked_for_a_hint(workspace, &query) else {
         return;
     };
-    let at_old = moved.iter().any(|moved| {
-        tracked
-            .iter()
-            .any(|path| operand::at_or_below(path, &moved.from))
-    });
-    let at_new = moved.iter().any(|moved| {
-        tracked
-            .iter()
-            .any(|path| operand::at_or_below(path, &moved.to))
-    });
-    let collision = match (at_old, at_new) {
-        (false, false) => PublicCollision::None,
-        (false, true) => PublicCollision::AtNew,
-        (true, false) => PublicCollision::AtOld,
-        (true, true) => PublicCollision::Both,
-    };
-    lines::write(Level::Hint, &line(&moved, collision));
+    let collision = collision_of(&affected, &tracked);
+    lines::write(Level::Hint, &line(&affected, collision));
 }
 
 /// The moves of `words` from the user's `prefix`, `directory` saying where a directory
-/// stands: none for another command, a help request, or a dry run.
+/// stands: none for another command, a help request before `--`/`--end-of-options`, or a
+/// dry run.
 fn moves(
     words: &[Vec<u8>],
     prefix: &[u8],
@@ -138,7 +165,7 @@ fn moves(
     let mut words = rest.iter().map(Vec::as_slice);
     for word in words.by_ref() {
         match word {
-            b"--" => break,
+            b"--" | b"--end-of-options" => break,
             b"-h" | b"--help" => return Vec::new(),
             _ if dry_run(word) => dry = true,
             _ if word.len() >= 6 && b"--no-dry-run".starts_with(word) => dry = false,
@@ -192,80 +219,220 @@ fn dry_run(word: &[u8]) -> bool {
     }
 }
 
-/// The moves after the run of a directory `listed` names, which stands no more, to a
-/// directory at or below no listed path.
-fn unlisted_moves<'m>(moves: &'m [Move], listed: &BTreeSet<Vec<u8>>, root: &Path) -> Vec<&'m Move> {
-    moves
+/// Classifies `moved_dirs` against `.gitdupe`'s `listed` paths into case (a) listed moves
+/// and case (b) partial-subtree moves (`Holds/G19` entry 10).
+fn affected_moves<'m>(moved_dirs: &[&'m Move], listed: &BTreeSet<Vec<u8>>) -> Vec<Affected<'m>> {
+    let mut claimed: Vec<Vec<&[u8]>> = vec![Vec::new(); moved_dirs.len()];
+    let mut all_moved_listed: BTreeSet<&[u8]> = BTreeSet::new();
+    for path in listed {
+        // Assign each listed path to the deepest moved source that covers it, so nested
+        // multi-source moves like `mv a/b a dst` map `a/b` to `dst/b` rather than `dst/a/b`.
+        let owner = moved_dirs
+            .iter()
+            .enumerate()
+            .filter(|(_, moved)| operand::at_or_below(path, &moved.from))
+            .max_by_key(|(_, moved)| moved.from.len())
+            .map(|(index, _)| index);
+        if let Some(index) = owner {
+            claimed[index].push(path.as_slice());
+            all_moved_listed.insert(path.as_slice());
+        }
+    }
+    let remaining_listed: BTreeSet<Vec<u8>> = listed
         .iter()
-        .filter(|moved| {
-            listed.contains(&moved.from)
-                && !listed
-                    .iter()
-                    .any(|path| operand::at_or_below(&moved.to, path))
-                && !locate::present(root, &moved.from)
-                && locate::directory_at(root, &moved.to)
-        })
-        .collect()
+        .filter(|path| !all_moved_listed.contains(path.as_slice()))
+        .cloned()
+        .collect();
+
+    let mut affected = Vec::new();
+    for (index, &source) in moved_dirs.iter().enumerate() {
+        if !claimed[index].is_empty() {
+            let mut pairs = Vec::new();
+            for &old in &claimed[index] {
+                let mapped = if old == source.from.as_slice() {
+                    source.to.clone()
+                } else {
+                    [&source.to[..], &old[source.from.len()..]].concat()
+                };
+                if !operand::at_or_below_any(&mapped, &remaining_listed) {
+                    pairs.push((old.to_vec(), mapped));
+                }
+            }
+            if !pairs.is_empty() {
+                let moved = claimed[index].iter().map(|path| path.to_vec()).collect();
+                affected.push(Affected {
+                    source,
+                    kind: AffectedKind::Listed { moved, pairs },
+                });
+            }
+        } else if operand::ancestors(&source.from).any(|above| listed.contains(above))
+            && !operand::at_or_below_any(&source.to, &remaining_listed)
+        {
+            affected.push(Affected {
+                source,
+                kind: AffectedKind::Partial,
+            });
+        }
+    }
+    affected
 }
 
-/// The hint for `moved`, at least one: where `collision` is not `None`, the project's Git
-/// tracking a path at or below an old or new place, the move of each back.
-fn line(moved: &[&Move], collision: PublicCollision) -> Vec<u8> {
-    let from: Vec<&[u8]> = moved.iter().map(|moved| moved.from.as_slice()).collect();
-    let to: Vec<&[u8]> = moved.iter().map(|moved| moved.to.as_slice()).collect();
-    let (it, they_stand, they_stood) = match moved {
+/// The bounded public-listing query paths for `affected`: moved `[L_i]`, partial sources
+/// of (b), and paths to hide, preserving order without duplicates (`Composition/Keeper`).
+fn query_paths(affected: &[Affected]) -> Vec<Vec<u8>> {
+    let mut query = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in affected {
+        for path in item
+            .checked_old()
+            .into_iter()
+            .chain(item.pairs().into_iter().map(|(_, new)| new))
+        {
+            if seen.insert(path) {
+                query.push(path.to_vec());
+            }
+        }
+    }
+    query
+}
+
+/// Classifies publicly tracked hits against `affected`'s old places and paths to hide.
+fn collision_of(affected: &[Affected], tracked: &BTreeSet<Vec<u8>>) -> PublicCollision {
+    let mut at_old = false;
+    let mut at_new = false;
+    for item in affected {
+        for old in item.checked_old() {
+            at_old |= tracked.iter().any(|path| operand::at_or_below(path, old));
+        }
+        for (_, new) in item.pairs() {
+            at_new |= tracked.iter().any(|path| operand::at_or_below(path, new));
+        }
+    }
+    match (at_old, at_new) {
+        (false, false) => PublicCollision::None,
+        (false, true) => PublicCollision::AtNew,
+        (true, false) => PublicCollision::AtOld,
+        (true, true) => PublicCollision::Both,
+    }
+}
+
+/// The hint for `affected`, at least one: where `collision` is not `None`, the project's
+/// Git tracking a path under an old place or path to hide, the move of each affected source
+/// back.
+fn line(affected: &[Affected], collision: PublicCollision) -> Vec<u8> {
+    let (mut from, mut to_hide, mut to_unhide, mut partial_new) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for item in affected {
+        for (old, new) in item.pairs() {
+            from.push(old);
+            to_hide.push(new);
+            if matches!(item.kind, AffectedKind::Listed { .. }) {
+                to_unhide.push(old);
+            } else {
+                partial_new.push(new);
+            }
+        }
+    }
+    let (it, they_stand, they_stood) = match to_hide.as_slice() {
         [_] => (&b"it"[..], &b"it stands"[..], &b"it stood"[..]),
         _ => (&b"them"[..], &b"they stand"[..], &b"they stood"[..]),
     };
-    if collision != PublicCollision::None {
-        return move_back_line(moved, &from, &to, they_stand, they_stood, collision);
-    }
-    let mut line = [
+    let mut lead = [
         &listing(&from)[..],
         b" moved to ",
-        &listing(&to),
+        &listing(&to_hide),
         b", which .gitdupe does not list, so that what the private repository does not \
           track where ",
         they_stand,
-        b" now is visible to public Git; ",
+        b" now is visible to public Git",
     ]
     .concat();
-    let offerable = from
-        .iter()
-        .chain(&to)
-        .all(|path| operand::literal(&operand::offered(path)) != Err(NotLiteral::Pattern));
-    if offerable {
-        line.extend_from_slice(b"run from the root, 'git dupe hide --");
-        line.extend_from_slice(&operands(&to));
-        line.extend_from_slice(b"' and then 'git dupe unhide --");
-        line.extend_from_slice(&operands(&from));
-        line.extend_from_slice(b"' move the listing with ");
-        line.extend_from_slice(it);
-    } else {
-        line.extend_from_slice(b"edit .gitdupe so that it lists ");
-        line.extend_from_slice(&listing(&to));
-        line.extend_from_slice(b" in place of ");
-        line.extend_from_slice(&listing(&from));
-        line.extend_from_slice(b", and run 'git dupe add -- .gitdupe' from the root to stage it");
+    if collision != PublicCollision::None {
+        lead.extend_from_slice(&move_back_tail(
+            affected,
+            from.len(),
+            they_stand,
+            they_stood,
+            collision,
+        ));
+        return lead;
     }
-    line
+    lead.extend_from_slice(b"; ");
+    if !partial_new.is_empty() {
+        lead.extend_from_slice(b"check what stands at ");
+        lead.extend_from_slice(&listing(&partial_new));
+        lead.extend_from_slice(b" first, then ");
+    }
+    lead.extend_from_slice(&remedy(&to_hide, &to_unhide, !partial_new.is_empty(), it));
+    lead
 }
 
-/// The move-back hint when public Git tracks a path under an old or new place.
-fn move_back_line(
-    moved: &[&Move],
-    from: &[&[u8]],
-    to: &[&[u8]],
+/// The hide/unhide commands, or `.gitdupe` edit prose when a path holds a pattern byte.
+fn remedy(to_hide: &[&[u8]], to_unhide: &[&[u8]], has_partial: bool, it: &[u8]) -> Vec<u8> {
+    let offerable = to_hide
+        .iter()
+        .chain(to_unhide)
+        .all(|path| operand::literal(&operand::offered(path)) != Err(NotLiteral::Pattern));
+    if offerable {
+        let mut out = [
+            &b"run from the root, 'git dupe hide --"[..],
+            &operands(to_hide),
+        ]
+        .concat();
+        if to_unhide.is_empty() {
+            out.extend_from_slice(b"' hides ");
+            out.extend_from_slice(it);
+            out.extend_from_slice(b", leaving existing .gitdupe entries in place");
+        } else {
+            out.extend_from_slice(b"' and then 'git dupe unhide --");
+            out.extend_from_slice(&operands(to_unhide));
+            if has_partial {
+                out.extend_from_slice(b"' update the listing");
+            } else {
+                out.extend_from_slice(b"' move the listing with ");
+                out.extend_from_slice(it);
+            }
+        }
+        return out;
+    }
+    let stage = b", and run 'git dupe add -- .gitdupe' from the root to stage it";
+    let head = if to_unhide.is_empty() {
+        [&b"edit .gitdupe to add "[..], &listing(to_hide)].concat()
+    } else if has_partial {
+        [
+            &b"edit .gitdupe to add "[..],
+            &listing(to_hide),
+            b" and remove ",
+            &listing(to_unhide),
+        ]
+        .concat()
+    } else {
+        [
+            &b"edit .gitdupe so that it lists "[..],
+            &listing(to_hide),
+            b" in place of ",
+            &listing(to_unhide),
+        ]
+        .concat()
+    };
+    [&head[..], stage].concat()
+}
+
+/// The move-back suffix when public Git tracks a path under an old place or path to hide,
+/// moving each affected source operand back to its source.
+fn move_back_tail(
+    affected: &[Affected],
+    moved_count: usize,
     they_stand: &[u8],
     they_stood: &[u8],
     collision: PublicCollision,
 ) -> Vec<u8> {
-    let backs: Vec<Vec<u8>> = moved
+    let backs: Vec<Vec<u8>> = affected
         .iter()
-        .map(|moved| {
+        .map(|item| {
             [
                 &b"'git dupe mv --"[..],
-                &operands(&[&moved.to, &moved.from]),
+                &operands(&[&item.source.to, &item.source.from]),
                 b"'",
             ]
             .concat()
@@ -294,23 +461,12 @@ fn move_back_line(
         .concat(),
         PublicCollision::None => unreachable!(),
     };
-    [
-        &listing(from)[..],
-        b" moved to ",
-        &listing(to),
-        b", which .gitdupe does not list, so that what the private repository does not \
-          track where ",
-        they_stand,
-        b" now is visible to public Git",
-        &reason,
-        b"run from the root, ",
-        &listing(&backs),
-        match moved {
-            [_] => b" moves it back",
-            _ => b" move them back",
-        },
-    ]
-    .concat()
+    let tail: &[u8] = match (backs.len(), moved_count) {
+        (1, 1) => b" moves it back",
+        (1, _) => b" moves them back",
+        (_, _) => b" move them back",
+    };
+    [&reason[..], b"run from the root, ", &listing(&backs), tail].concat()
 }
 
 /// `paths` as operands of one command, each after a space.
@@ -340,216 +496,4 @@ fn listing(paths: &[&[u8]]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(words: &[&str]) -> Vec<Vec<u8>> {
-        words.iter().map(|word| word.as_bytes().to_vec()).collect()
-    }
-
-    fn root() -> &'static Path {
-        Path::new("/w")
-    }
-
-    /// The moves of `typed` from the root, where `directories` stand.
-    fn moved(typed: &[&str], directories: &[&str]) -> Vec<(String, String)> {
-        let found = moves(&words(typed), b"", root(), |path| {
-            directories
-                .iter()
-                .any(|directory| directory.as_bytes() == path)
-        });
-        found
-            .into_iter()
-            .map(|moved| {
-                (
-                    String::from_utf8(moved.from).unwrap(),
-                    String::from_utf8(moved.to).unwrap(),
-                )
-            })
-            .collect()
-    }
-
-    fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(from, to)| (from.to_string(), to.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn a_source_moves_to_the_destination_or_into_it_where_a_directory_stands() {
-        assert_eq!(
-            moved(&["mv", "notes", "journal"], &[]),
-            pairs(&[("notes", "journal")])
-        );
-        assert_eq!(
-            moved(&["mv", "notes/", "journal"], &["journal"]),
-            pairs(&[("notes", "journal/notes")])
-        );
-        assert_eq!(
-            moved(&["mv", "a/notes", "plans", "box"], &[]),
-            pairs(&[("a/notes", "box/notes"), ("plans", "box/plans")])
-        );
-        assert_eq!(
-            moved(&["mv", "a/notes", "."], &[]),
-            pairs(&[("a/notes", "notes")])
-        );
-        // Options anywhere before `--`, and everything after it an operand.
-        assert_eq!(
-            moved(&["mv", "-v", "notes", "-f", "-k", "--", "-x"], &[]),
-            pairs(&[("notes", "-x")])
-        );
-        // From a subdirectory, the paths are the root's.
-        let found = moves(
-            &words(&["mv", "notes", "../journal"]),
-            b"sub/",
-            root(),
-            |_| false,
-        );
-        assert_eq!(
-            found,
-            [Move {
-                from: b"sub/notes".to_vec(),
-                to: b"journal".to_vec()
-            }]
-        );
-    }
-
-    #[test]
-    fn another_command_a_dry_run_a_help_request_or_one_operand_moves_nothing() {
-        for typed in [
-            &["mv", "-n", "notes", "journal"][..],
-            &["mv", "--dry-run", "notes", "journal"],
-            &["mv", "--dry", "notes", "journal"],
-            &["mv", "--d", "notes", "journal"],
-            &["mv", "-vn", "notes", "journal"],
-            &["mv", "notes", "journal", "-n"],
-            &["mv", "-h"],
-            &["mv", "notes", "journal", "--help"],
-            &["mv", "notes"],
-            &["mv"],
-            &["move", "notes", "journal"],
-            &["mv", "notes", "../outside"],
-            &[],
-        ] {
-            assert_eq!(moved(typed, &[]), pairs(&[]), "{typed:?}");
-        }
-        // After `--`, `-n` is a path; a later `--no-dry-run` undoes a dry run, and an earlier
-        // one does not.
-        assert_eq!(moved(&["mv", "--", "-n", "x"], &[]), pairs(&[("-n", "x")]));
-        for typed in [
-            &["mv", "-n", "--no-dry-run", "notes", "journal"][..],
-            &["mv", "--dry-run", "--no-d", "notes", "journal"],
-        ] {
-            assert_eq!(
-                moved(typed, &[]),
-                pairs(&[("notes", "journal")]),
-                "{typed:?}"
-            );
-        }
-        assert_eq!(
-            moved(&["mv", "--no-dry-run", "-n", "notes", "journal"], &[]),
-            pairs(&[])
-        );
-    }
-
-    #[test]
-    fn the_line_names_hide_of_the_new_place_then_unhide_of_the_old() {
-        let one = Move {
-            from: b"notes".to_vec(),
-            to: b"my journal".to_vec(),
-        };
-        let line = line(&[&one], PublicCollision::None);
-        let text = String::from_utf8(line).unwrap();
-        let hide = text.find("'git dupe hide -- \"my journal\"'").unwrap();
-        let unhide = text.find("'git dupe unhide -- notes'").unwrap();
-        assert!(hide < unhide, "{text}");
-        assert!(text.contains("run from the root"), "{text}");
-        assert!(text.ends_with("move the listing with it"), "{text}");
-        let two = Move {
-            from: b":plans".to_vec(),
-            to: b"box/:plans".to_vec(),
-        };
-        let text = String::from_utf8(super::line(&[&one, &two], PublicCollision::None)).unwrap();
-        assert!(
-            text.contains("'git dupe hide -- \"my journal\" box/:plans'"),
-            "{text}"
-        );
-        assert!(
-            text.contains("'git dupe unhide -- notes ./:plans'"),
-            "{text}"
-        );
-        assert!(text.ends_with("move the listing with them"), "{text}");
-    }
-
-    #[test]
-    fn a_path_hide_would_refuse_as_a_pattern_gets_the_edit_of_gitdupe() {
-        let starred = Move {
-            from: b"notes".to_vec(),
-            to: b"journal[1]".to_vec(),
-        };
-        let text = String::from_utf8(line(&[&starred], PublicCollision::None)).unwrap();
-        assert!(!text.contains("git dupe hide"), "{text}");
-        assert!(!text.contains("git dupe unhide"), "{text}");
-        assert!(
-            text.contains("edit .gitdupe so that it lists journal[1] in place of notes"),
-            "{text}"
-        );
-        assert!(text.contains("'git dupe add -- .gitdupe'"), "{text}");
-    }
-
-    #[test]
-    fn where_hide_would_refuse_the_new_place_the_line_names_each_move_back() {
-        let one = Move {
-            from: b"notes".to_vec(),
-            to: b"journal".to_vec(),
-        };
-        let text = String::from_utf8(line(&[&one], PublicCollision::AtNew)).unwrap();
-        assert!(!text.contains("'git dupe hide"), "{text}");
-        assert!(text.contains("git dupe hide refuses it"), "{text}");
-        assert!(
-            text.ends_with("run from the root, 'git dupe mv -- journal notes' moves it back"),
-            "{text}"
-        );
-        let two = Move {
-            from: b"a b".to_vec(),
-            to: b"box/a b".to_vec(),
-        };
-        let text = String::from_utf8(line(&[&one, &two], PublicCollision::AtNew)).unwrap();
-        assert!(
-            text.ends_with(
-                "'git dupe mv -- journal notes' and 'git dupe mv -- \"box/a b\" \"a b\"' move them back"
-            ),
-            "{text}"
-        );
-        // When public Git tracks a path only under the old name, `hide` would not refuse
-        // the new name; the line explains the tracked old path without claiming disk
-        // movement and offers move-back.
-        let old = String::from_utf8(line(&[&one], PublicCollision::AtOld)).unwrap();
-        assert!(!old.contains("'git dupe hide"), "{old}");
-        assert!(!old.contains("git dupe hide refuses it"), "{old}");
-        assert!(!old.contains("which moved with it"), "{old}");
-        assert!(old.contains("where it stood"), "{old}");
-        assert!(old.contains("could hide a publicly tracked file"), "{old}");
-        assert!(
-            old.ends_with("run from the root, 'git dupe mv -- journal notes' moves it back"),
-            "{old}"
-        );
-        let both = String::from_utf8(line(&[&one], PublicCollision::Both)).unwrap();
-        assert!(!both.contains("'git dupe hide"), "{both}");
-        assert!(!both.contains("which moved with it"), "{both}");
-        assert!(both.contains("where it stood"), "{both}");
-        assert!(both.contains("git dupe hide refuses it"), "{both}");
-        assert!(
-            both.ends_with("run from the root, 'git dupe mv -- journal notes' moves it back"),
-            "{both}"
-        );
-    }
-
-    #[test]
-    fn several_paths_are_listed_with_commas_and_a_final_and() {
-        assert_eq!(listing(&[b"a"]), b"a");
-        assert_eq!(listing(&[b"a", b"b"]), b"a and b");
-        assert_eq!(listing(&[b"a", b"b", b"c"]), b"a, b, and c");
-    }
-}
+mod tests;

@@ -116,7 +116,7 @@ pub fn public_for_a_hint(
     workspace: &Workspace,
     query: &[Vec<u8>],
 ) -> Result<BTreeSet<Vec<u8>>, Failed> {
-    let run = public_listing(&[], query, pathspec::top_literal).from(workspace.root());
+    let run = public_listing(workspace, &[], query, pathspec::top_literal).from(workspace.root());
     listed(run, Some(query.len()))
 }
 
@@ -147,10 +147,11 @@ fn under(
     query: &[Vec<u8>],
 ) -> Result<(Vec<u8>, Kept), Failed> {
     let carried = Some(query.len());
-    let listing = public_listing(extra, query, pathspec::top_literal).from(workspace.root());
+    let listing =
+        public_listing(workspace, extra, query, pathspec::top_literal).from(workspace.root());
     match run_listing(listing, carried) {
         Err(Failed::TooLong(_)) => {
-            let whole = whole_listing(extra).from(workspace.root());
+            let whole = whole_listing(workspace, extra).from(workspace.root());
             let stdout = run_listing(whole, carried)?;
             Ok((stdout, Kept::Under(query.iter().cloned().collect())))
         }
@@ -167,9 +168,9 @@ fn under(
 /// that the listing also names what Git's `clean` enters under `core.ignoreCase` (S18). No
 /// comparison of bytes reads what that magic does, so a list that does not fit on the
 /// command line is `TooLong`, naming how many paths it carried (G23).
-pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
+pub fn users_index(workspace: &Workspace, query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(
-        public_listing(&[], query, pathspec::top_literal_icase).in_the_users_index(),
+        public_listing(workspace, &[], query, pathspec::top_literal_icase).in_the_users_index(),
         Some(query.len()),
     )
 }
@@ -177,9 +178,12 @@ pub fn users_index(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
 /// The exact paths in `query` that the index the user's own command reads holds at or
 /// below them, each written `:(top,literal)<path>` without `icase` (`Holds/G16`). Used
 /// for `:(top,literal).gitignore` at the root under `clean -X`.
-pub fn users_index_literal(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Failed> {
+pub fn users_index_literal(
+    workspace: &Workspace,
+    query: &[Vec<u8>],
+) -> Result<BTreeSet<Vec<u8>>, Failed> {
     listed(
-        public_listing(&[], query, pathspec::top_literal).in_the_users_index(),
+        public_listing(workspace, &[], query, pathspec::top_literal).in_the_users_index(),
         Some(query.len()),
     )
 }
@@ -187,6 +191,7 @@ pub fn users_index_literal(query: &[Vec<u8>]) -> Result<BTreeSet<Vec<u8>>, Faile
 /// One public `ls-files` of the paths at or below `query`, each written by `pathspec`,
 /// whose `top` magic names the same paths from any directory (S4).
 fn public_listing<'r>(
+    workspace: &'r Workspace,
     extra: &[&'static str],
     query: &[Vec<u8>],
     pathspec: fn(&[u8]) -> Vec<u8>,
@@ -197,22 +202,25 @@ fn public_listing<'r>(
         .chain(["-z", "--full-name", "--"])
         .map(Word::from)
         .chain(query.iter().map(|path| Word::naming(pathspec(path), path)));
-    listing_run(words)
+    listing_run(workspace, words)
 }
 
 /// The same `ls-files` of the whole index.
-fn whole_listing<'r>(extra: &[&'static str]) -> Run<'r> {
+fn whole_listing<'r>(workspace: &'r Workspace, extra: &[&'static str]) -> Run<'r> {
     let words = ["ls-files"]
         .into_iter()
         .chain(extra.iter().copied())
         .chain(["-z", "--full-name"]);
-    listing_run(words)
+    listing_run(workspace, words)
 }
 
 /// A public listing's run of `words`, its answer captured. Git expands a sparse index for
 /// one under a few paths too, so that every one carries the setting.
-fn listing_run<'r>(words: impl IntoIterator<Item = impl Into<Word>>) -> Run<'r> {
-    Run::public(words)
+fn listing_run<'r>(
+    workspace: &'r Workspace,
+    words: impl IntoIterator<Item = impl Into<Word>>,
+) -> Run<'r> {
+    Run::public(workspace, words)
         .prefixed(NO_SPARSE_ADVICE)
         .own_paths()
         .capture_output()
@@ -389,10 +397,14 @@ mod tests {
     #[test]
     fn the_listings_of_clean_and_of_a_hint_are_too_long_with_their_count() {
         // No filter by bytes reads what the `icase` magic of `clean`'s does (S4).
-        let query = past_the_command_line(&paths(&[b"notes"]));
-        assert!(matches!(users_index(&query), Err(Failed::TooLong(2))));
         let scratch = every_kind("hint");
-        let hint = public_for_a_hint(&scratch.workspace(), &query);
+        let workspace = scratch.workspace();
+        let query = past_the_command_line(&paths(&[b"notes"]));
+        assert!(matches!(
+            users_index(&workspace, &query),
+            Err(Failed::TooLong(2))
+        ));
+        let hint = public_for_a_hint(&workspace, &query);
         assert!(matches!(hint, Err(Failed::TooLong(2))));
     }
 

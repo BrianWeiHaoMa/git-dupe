@@ -17,6 +17,7 @@
 //!   which say nothing of the Git found (E5).
 
 use super::lines::{self, Level};
+use crate::runner::locate::Workspace;
 use crate::runner::records::{self, GitVersion};
 use crate::runner::{End, Run};
 
@@ -27,8 +28,8 @@ const FLOOR: (u32, u32, u32) = (2, 43, 0);
 const SUPPORTED: &[u8] = b"Git 2.43.0 or newer, below 3.0.0";
 
 /// Asks Git its version and writes the `warning:` when it is older than the floor.
-pub fn warn_when_too_old() {
-    let Ok(finished) = Run::public(["version"]).capture_output().start() else {
+pub fn warn_when_too_old(workspace: &Workspace) {
+    let Ok(finished) = Run::public(workspace, ["version"]).capture_output().start() else {
         return;
     };
     if finished.end != End::Code(0) {
