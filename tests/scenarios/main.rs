@@ -76,6 +76,7 @@ mod clone_branches;
 mod clone_failed_fetch;
 mod clone_kept;
 mod clone_killed;
+mod clone_nested_and_unreadable;
 mod clone_project_paths;
 mod clone_refusals;
 mod clone_runs;

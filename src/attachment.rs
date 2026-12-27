@@ -48,7 +48,7 @@ pub use detach::{
 pub use init::{Initialized, NotInitialized, init};
 pub use refusals::Refusal;
 pub use settings::Unresolved;
-pub use write::{Kept, Standing, Written};
+pub use write::{GitdupeKind, Kept, Standing, UnreadableGitdupe, Written};
 
 use crate::keeper::Failed;
 use crate::runner::{End, Finished, Run};

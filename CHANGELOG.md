@@ -10,6 +10,18 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ### Fixed
 
+- `git dupe clone` now warns once per outermost nested Git checkout directory (untracked
+  nested repository or submodule) whenever any written, obstructed, or present privately
+  tracked path lies inside it (keeping G2's write set unchanged and staying silent on
+  ordinary directories, symbolic links, and absent private-sparse exclusions), offering
+  read-only `git dupe show HEAD:<path>` (or `git dupe ls-files` and `show` on
+  obstructions) instead of `git dupe restore` or `commit` strictly below it; and when an
+  unreadable `.gitdupe` stands on disk after `clone` (such as UTF-16, a directory, or a
+  broken link), `clone` withholds commit advice for it, warns that public Git can stage
+  returned files until `.gitdupe` is readable UTF-8, leads with saving it as UTF-8 followed
+  by `git dupe status` (or, when `HEAD` tracks `.gitdupe`, inspecting `git dupe show
+  HEAD:.gitdupe` and, if it is a readable UTF-8 file, replacing it via `git dupe restore
+  -- .gitdupe` after moving any directory or link aside).
 - `git dupe clean -X` (without `-x`) now refuses, exit 128, deleting nothing, when a
   `.gitignore` tracked in the index `clean` reads lacks a readable regular file on disk
   (absent, a symbolic link, a directory, or unreadable) at the root or above a protected

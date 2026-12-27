@@ -436,7 +436,14 @@ fn the_page_is_the_same_bytes_for_the_same_texts() {
     assert!(once.starts_with(".TH "), "{once}");
 }
 
-const PAGE_EXPLANATIONS: [(&str, &[&str]); 5] = [
+const PAGE_EXPLANATIONS: [(&str, &[&str]); 6] = [
+    (
+        "QUICK START",
+        &[
+            "Where a privately tracked file written, obstructed, or present on disk lies inside another Git repository's working tree (such as a submodule or an untracked nested repository), git dupe clone warns once for the outermost such directory that its own Git does not read .git/info/exclude and can stage those files, and offers read-only git dupe show HEAD:<path> (or git dupe ls-files and show for an obstruction) instead of git dupe restore on overlaps strictly below it.",
+            "Where an unreadable .gitdupe stands on disk after clone (such as a UTF-16 file, a directory, or a broken link), git dupe clone withholds commit advice for it, warns that public Git can stage returned files until .gitdupe is readable UTF-8, and leads with saving it as UTF-8 followed by git dupe status (or, when HEAD tracks .gitdupe, inspecting git dupe show HEAD:.gitdupe and, if it is a readable UTF-8 file, replacing it with git dupe restore -- .gitdupe after moving any directory or link aside).",
+        ],
+    ),
     (
         "HIDDEN AND PRIVATE",
         &[

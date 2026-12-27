@@ -56,7 +56,7 @@ pub use exposure::{
     ignored_in_the_users_index as publicly_ignored_in_the_users_index, link_above,
 };
 pub use failed::Failed;
-pub use gitdupe::{NAME as GITDUPE, listed_paths};
+pub use gitdupe::{NAME as GITDUPE, listed_paths, on_disk as gitdupe_on_disk};
 pub use listing::{
     PublicStaged, private_submodules, public as publicly_tracked,
     public_for_a_hint as publicly_tracked_for_a_hint, public_staged as publicly_tracked_staged,

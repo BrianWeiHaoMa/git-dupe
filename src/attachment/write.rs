@@ -20,10 +20,16 @@
 //! `checkout-index` without `--force`, which never overwrites a file and stops at the
 //! first path it cannot create, so that it meets none (S7). What is present is looked at
 //! only afterwards, by `diff`, whose paths minus the dropped and unwritten ones are the
-//! files kept as they were. Every run is made from the root, because `ls-files` lists and
-//! `checkout-index` reads paths relative to the directory it runs from. Its runs are the
-//! same whatever the repository holds (G22, R4); the only per-path work is `lstat` of the
-//! paths Git named and of the region paths' ancestors.
+//! files kept as they were. Each privately tracked path written by `checkout-index`,
+//! dropped over an obstruction, or present on disk by `lstat` also has its proper
+//! ancestors below the root checked by `lstat` (outermost first, stopping at any
+//! non-directory including symbolic links) for a `.git` entry, recording each outermost
+//! nested checkout directory once (`Holds/G2`); the keeper's post-checkout on-disk
+//! unreadable `.gitdupe` classification is carried beside it (`F5`, `G2`, `G6`, `G25`). Every run is made from
+//! the root, because `ls-files` lists and `checkout-index` reads paths relative to the
+//! directory it runs from. Its runs are the same whatever the repository holds (G22, R4);
+//! the only per-path work is `lstat` of the paths Git named, of the privately tracked
+//! paths, and of their ancestors.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -32,9 +38,9 @@ use std::path::Path;
 use super::step;
 use crate::bytes;
 use crate::guards::operand;
-use crate::keeper::{self, Failed};
+use crate::keeper::{self, Failed, NestedRepositories};
 use crate::runner::Run;
-use crate::runner::locate::{Workspace, directory_at};
+use crate::runner::locate::{Workspace, directory_at, present};
 use crate::runner::records;
 
 /// What the write step left as it was, each path relative to the root.
@@ -48,6 +54,14 @@ pub struct Written {
     /// Each absent file that was not written because the project tracks its path, in
     /// byte order.
     pub unwritten: BTreeSet<Vec<u8>>,
+    /// Each outermost proper ancestor directory below the root holding a `.git` entry
+    /// (by `lstat`, stopping at non-directories including symbolic links) above any
+    /// privately tracked path written by `checkout-index`, dropped over an obstruction,
+    /// or present on disk by `lstat`, in byte order (`Holds/G2`).
+    pub nested_checkouts: BTreeSet<Vec<u8>>,
+    /// Set when `.gitdupe` stands on disk after checkout and the keeper classifies it as
+    /// unreadable (F5, G2, G6, G25).
+    pub unreadable_gitdupe: Option<UnreadableGitdupe>,
     /// The paths the project tracks at or below the listing's query.
     publicly_tracked: BTreeSet<Vec<u8>>,
 }
@@ -59,6 +73,34 @@ impl Written {
     pub fn project_tracks(&self, path: &[u8]) -> bool {
         operand::any_at_or_below(&self.publicly_tracked, path)
     }
+
+    /// The outermost nested Git checkout directory strictly above `path`, if any
+    /// (`Holds/G2`).
+    pub fn nested_checkout_above<'p>(&self, path: &'p [u8]) -> Option<&'p [u8]> {
+        operand::ancestors(path).find(|ancestor| self.nested_checkouts.contains(*ancestor))
+    }
+}
+
+/// What stood at `.gitdupe` on disk before `clone`'s write step, by `lstat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitdupeKind {
+    File,
+    Directory,
+    SymbolicLink,
+}
+
+/// An unreadable `.gitdupe` observed on disk after `clone`'s write step (F5, G2, G6, G25).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableGitdupe {
+    /// Why `.gitdupe` could not be read as a file.
+    pub cause: Vec<u8>,
+    /// What stood at `.gitdupe` on disk before the write step, or `None` when `.gitdupe`
+    /// was absent and written by `checkout-index`.
+    pub kept_on_disk: Option<GitdupeKind>,
+    /// What stands at `.gitdupe` on disk after the write step, by `lstat`.
+    pub after_checkout: GitdupeKind,
+    /// Whether the cloned private `HEAD` tracks `.gitdupe`.
+    pub in_head: bool,
 }
 
 /// Something at a path that is not a directory, by `lstat`.
@@ -80,6 +122,58 @@ pub enum Kept {
     BeyondALink(Vec<u8>),
 }
 
+struct DeletedPlan {
+    obstructions: BTreeMap<Vec<u8>, Standing>,
+    obstructed_paths: BTreeSet<Vec<u8>>,
+    dropped: BTreeSet<Vec<u8>>,
+    unwritten: BTreeSet<Vec<u8>>,
+    written_paths: BTreeSet<Vec<u8>>,
+    absent: Vec<u8>,
+}
+
+/// Classifies the paths `ls-files -z --deleted` reported before `checkout-index` writes
+/// the unobstructed, non-publicly-tracked ones.
+fn classify_deleted(
+    root: &Path,
+    deleted: &[u8],
+    publicly_tracked: &BTreeSet<Vec<u8>>,
+    known: &mut HashMap<Vec<u8>, Option<Standing>>,
+) -> DeletedPlan {
+    let mut plan = DeletedPlan {
+        obstructions: BTreeMap::new(),
+        obstructed_paths: BTreeSet::new(),
+        dropped: BTreeSet::new(),
+        unwritten: BTreeSet::new(),
+        written_paths: BTreeSet::new(),
+        absent: Vec::new(),
+    };
+    for path in records::paths(deleted) {
+        // A path the project tracks is named as such whatever stands above it, so that
+        // the line naming an obstruction does not stand in for it.
+        let tracked = publicly_tracked.contains(&path);
+        match obstruction(root, &path, known) {
+            Some((ancestor, standing)) => {
+                plan.obstructions.insert(ancestor.to_vec(), standing);
+                plan.obstructed_paths.insert(path.clone());
+                if tracked {
+                    plan.unwritten.insert(path);
+                } else {
+                    plan.dropped.insert(path);
+                }
+            }
+            None if tracked => {
+                plan.unwritten.insert(path);
+            }
+            None => {
+                plan.absent.extend_from_slice(&path);
+                plan.absent.push(0);
+                plan.written_paths.insert(path);
+            }
+        }
+    }
+    plan
+}
+
 /// The write step in the workspace's private repository, once its index is the
 /// checked-out branch's tree.
 pub fn write(workspace: &Workspace) -> Result<Written, Failed> {
@@ -87,6 +181,7 @@ pub fn write(workspace: &Workspace) -> Result<Written, Failed> {
     let root = workspace.root();
     let run = |words: &[&str]| Run::private(&private, root, words).from(root);
 
+    let gitdupe_before = gitdupe_kind(root);
     let hidden = keeper::hidden(workspace)?;
     let mut known = HashMap::new();
     let publicly_tracked = keeper::publicly_tracked(
@@ -97,41 +192,38 @@ pub fn write(workspace: &Workspace) -> Result<Written, Failed> {
     )?;
 
     let deleted = step(run(&["ls-files", "-z", "--deleted"]).capture_output(), &[0])?;
-    let mut obstructions = BTreeMap::new();
-    let mut dropped = BTreeSet::new();
-    let mut unwritten = BTreeSet::new();
-    let mut absent = Vec::new();
-    for path in records::paths(&deleted.stdout) {
-        // A path the project tracks is named as such whatever stands above it, so that
-        // the line naming an obstruction does not stand in for it.
-        let tracked = publicly_tracked.contains(&path);
-        match obstruction(root, &path, &mut known) {
-            Some((ancestor, standing)) => {
-                obstructions.insert(ancestor.to_vec(), standing);
-                if tracked {
-                    unwritten.insert(path);
-                } else {
-                    dropped.insert(path);
-                }
-            }
-            None if tracked => {
-                unwritten.insert(path);
-            }
-            None => {
-                absent.extend_from_slice(&path);
-                absent.push(0);
-            }
-        }
-    }
+    let plan = classify_deleted(root, &deleted.stdout, &publicly_tracked, &mut known);
 
     // Fed paths git-dupe wrote itself, so no pathspec variable of a global option before
     // `dupe` applies to the run (`Composition/Runner`); it runs with nothing to feed too,
     // so that the runs of `clone` stay the same whatever is on disk.
     let checkout = run(&["checkout-index", "-z", "--stdin", "-u"])
         .own_paths()
-        .feed(absent)
+        .feed(plan.absent)
         .capture_output();
     step(checkout, &[0])?;
+
+    // Check on-disk `.gitdupe` readability after `checkout-index` so it matches what
+    // `settle` will read: a kept link whose target `clone` just wrote as UTF-8 is now
+    // readable, a newly written link to a UTF-16 target is caught, and an absent
+    // sparse-excluded `.gitdupe` draws no G2 warning (`Holds/G2`, F5, G6).
+    let unreadable_gitdupe = gitdupe_kind(root).and_then(|after_checkout| {
+        keeper::gitdupe_on_disk(workspace)
+            .unreadable()
+            .map(|cause| UnreadableGitdupe {
+                cause: cause.to_string().into_bytes(),
+                kept_on_disk: gitdupe_before,
+                after_checkout,
+                in_head: hidden.paths.privately_tracked.contains(keeper::GITDUPE),
+            })
+    });
+
+    let nested_checkouts = nested_checkouts_for(
+        root,
+        &hidden.paths.privately_tracked,
+        &plan.written_paths,
+        &plan.obstructed_paths,
+    );
 
     let differing = step(
         run(&["diff", "--name-only", "-z", "--no-relative"]).capture_output(),
@@ -140,7 +232,7 @@ pub fn write(workspace: &Workspace) -> Result<Written, Failed> {
     let mut kept = BTreeMap::new();
     let mut known = HashMap::new();
     for path in records::paths(&differing.stdout) {
-        if dropped.contains(&path) || unwritten.contains(&path) {
+        if plan.dropped.contains(&path) || plan.unwritten.contains(&path) {
             continue;
         }
         let why = match obstruction(root, &path, &mut known) {
@@ -152,11 +244,51 @@ pub fn write(workspace: &Workspace) -> Result<Written, Failed> {
     }
 
     Ok(Written {
-        obstructions,
+        obstructions: plan.obstructions,
         kept,
-        unwritten,
+        unwritten: plan.unwritten,
+        nested_checkouts,
+        unreadable_gitdupe,
         publicly_tracked,
     })
+}
+
+/// Outermost nested Git checkout directories strictly above any privately tracked path
+/// that was written by `checkout-index`, dropped over an obstruction, or is present on
+/// disk by `lstat` (`Holds/G2`).
+fn nested_checkouts_for(
+    root: &Path,
+    privately_tracked: &BTreeSet<Vec<u8>>,
+    written: &BTreeSet<Vec<u8>>,
+    obstructed: &BTreeSet<Vec<u8>>,
+) -> BTreeSet<Vec<u8>> {
+    let mut nested = NestedRepositories::under(root);
+    let mut found = BTreeSet::new();
+    for path in privately_tracked {
+        if !path.contains(&b'/') {
+            continue;
+        }
+        if !written.contains(path) && !obstructed.contains(path) && !present(root, path) {
+            continue;
+        }
+        if let Some(checkout) = nested.above(path) {
+            found.insert(checkout.to_vec());
+        }
+    }
+    found
+}
+
+/// What stands at `.gitdupe` under `root`, by `lstat`.
+fn gitdupe_kind(root: &Path) -> Option<GitdupeKind> {
+    let found = fs::symlink_metadata(bytes::under(root, keeper::GITDUPE)?).ok()?;
+    let kind = found.file_type();
+    if kind.is_dir() {
+        Some(GitdupeKind::Directory)
+    } else if kind.is_symlink() {
+        Some(GitdupeKind::SymbolicLink)
+    } else {
+        Some(GitdupeKind::File)
+    }
 }
 
 /// The public listing's query: each of the `region` paths that `named` admits, a
@@ -208,119 +340,4 @@ fn standing(root: &Path, path: &[u8]) -> Option<Standing> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::links_and_modes::symlink;
-    use std::path::PathBuf;
-
-    /// A directory of its own below the system's temporary directory, removed when the
-    /// check ends.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let path =
-                std::env::temp_dir().join(format!("git-dupe-write-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Scratch(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn the_outermost_ancestor_that_is_not_a_directory_obstructs_by_lstat() {
-        let scratch = Scratch::new("obstruction");
-        let root = &scratch.0;
-        fs::create_dir_all(root.join("dir/sub")).unwrap();
-        fs::create_dir_all(root.join("target/deep")).unwrap();
-        fs::write(root.join("file"), "a file\n").unwrap();
-        fs::write(root.join("dir/inner"), "a file below a directory\n").unwrap();
-        symlink("target", root.join("link")).unwrap();
-        symlink("missing", root.join("dangling")).unwrap();
-        symlink("../target", root.join("dir/link")).unwrap();
-
-        let mut known = HashMap::new();
-        let mut asked = |path: &'static [u8]| obstruction(root, path, &mut known);
-        // Nothing in the way: a path at the root, absent ancestors, directories.
-        assert_eq!(asked(b"top"), None);
-        assert_eq!(asked(b"absent/x/y"), None);
-        assert_eq!(asked(b"dir/sub/x"), None);
-        // A file, however deep below it.
-        assert_eq!(asked(b"file/x"), Some((&b"file"[..], Standing::File)));
-        assert_eq!(asked(b"file/x/y/z"), Some((&b"file"[..], Standing::File)));
-        assert_eq!(
-            asked(b"dir/inner/x"),
-            Some((&b"dir/inner"[..], Standing::File))
-        );
-        // A symbolic link to a directory, a dangling one, and one below a directory; the
-        // outermost is named even where a file stands further in.
-        assert_eq!(
-            asked(b"link/deep/x"),
-            Some((&b"link"[..], Standing::SymbolicLink))
-        );
-        assert_eq!(
-            asked(b"dangling/x"),
-            Some((&b"dangling"[..], Standing::SymbolicLink))
-        );
-        assert_eq!(
-            asked(b"dir/link/x"),
-            Some((&b"dir/link"[..], Standing::SymbolicLink))
-        );
-        fs::write(root.join("target/deep/file"), "a file beyond a link\n").unwrap();
-        assert_eq!(
-            asked(b"link/deep/file/x"),
-            Some((&b"link"[..], Standing::SymbolicLink))
-        );
-        // The path itself is no ancestor of its own.
-        assert_eq!(asked(b"file"), None);
-        assert_eq!(asked(b"link"), None);
-    }
-
-    #[test]
-    fn the_query_is_the_region_paths_each_at_its_outermost_obstruction() {
-        let scratch = Scratch::new("query");
-        let root = &scratch.0;
-        fs::create_dir_all(root.join("dir")).unwrap();
-        fs::write(root.join("file"), "a file\n").unwrap();
-        symlink("dir", root.join("link")).unwrap();
-        let region: Vec<Vec<u8>> = [
-            &b".gitdupe"[..],
-            b"dir/a",
-            b"file/x",
-            b"file/y/z",
-            b"link/b",
-            b"notes",
-            b"unnamed",
-        ]
-        .iter()
-        .map(|path| path.to_vec())
-        .collect();
-        let mut known = HashMap::new();
-        let query = query(root, &region, &mut known, |path| path != b"unnamed");
-        // Never more paths, and never more bytes, than the region paths it was made from.
-        let expected: Vec<Vec<u8>> = [&b".gitdupe"[..], b"dir/a", b"file", b"link", b"notes"]
-            .iter()
-            .map(|path| path.to_vec())
-            .collect();
-        assert_eq!(query, expected);
-    }
-
-    #[test]
-    fn an_answer_already_had_is_not_asked_again() {
-        let scratch = Scratch::new("known");
-        let root = &scratch.0;
-        fs::write(root.join("file"), "a file\n").unwrap();
-        let mut known = HashMap::new();
-        assert!(obstruction(root, b"file/x", &mut known).is_some());
-        fs::remove_file(root.join("file")).unwrap();
-        // The remembered answer stands for the same ancestor.
-        assert!(obstruction(root, b"file/y", &mut known).is_some());
-        assert_eq!(known.len(), 1);
-    }
-}
+mod tests;

@@ -18,10 +18,13 @@ use super::help;
 use super::lines::{self, Level};
 use super::outcome::{self, Outcome};
 use super::places::{self, Refusing};
-use crate::attachment::{self, Cloned, Kept, NotCloned, Standing, Written};
+use crate::attachment::{
+    self, Cloned, GitdupeKind, Kept, NotCloned, Standing, UnreadableGitdupe, Written,
+};
 use crate::guards::pathspec;
 use crate::guards::places::Worktree;
 use crate::guards::quoted::shell_word;
+use crate::keeper;
 use crate::runner::locate::Workspace;
 
 /// What `clone`'s words ask for.
@@ -173,33 +176,80 @@ const FETCH_FAILED: &[u8] = b"the fetch failed, so this worktree is now attached
     start over, run 'git dupe detach', or 'git dupe detach --force' where it refuses, \
     then 'git dupe clone <url>' once <url> can be fetched";
 
-/// One `warning:` per path the write step left as it was: each obstruction, then each
-/// kept file, then each file left unwritten, in byte order. A path is relative to the root,
-/// as Git listed it, and so is the command each line names, wherever `clone` was run. No
-/// line offers a `restore` that would name a path at or below which the project tracks a
-/// path: written there, the private version would change the project's file, or replace
-/// what holds it, and a public `git add` would stage that (N9); such a line names
-/// `show_command` instead, which prints the private version.
+/// One `warning:` per nested checkout directory, obstruction, kept differing file,
+/// unreadable `.gitdupe`, and unwritten path, in byte order within each group. A path is
+/// relative to the root, as Git listed it, and so is the command each line names, wherever
+/// `clone` was run. No line offers a `restore` that would name a path at or below which
+/// the project tracks a path (N9) or strictly below a nested Git checkout (`Holds/G2`),
+/// offering read-only `show_command` (with `listing_command` on obstructions) instead; an
+/// unreadable `.gitdupe` never receives `commit` advice (F5, G2, G6, G25).
 fn warn(written: &Written, icase: bool) {
+    for checkout in &written.nested_checkouts {
+        lines::write(Level::Warning, &nested_checkout(checkout));
+    }
     for (path, standing) in &written.obstructions {
-        let line = obstructed(path, *standing, written.project_tracks(path), icase);
+        let line = obstructed(
+            path,
+            *standing,
+            written.project_tracks(path),
+            written.nested_checkout_above(path),
+            icase,
+        );
         lines::write(Level::Warning, &line);
     }
+    let mut unreadable_warned = false;
     for (path, why) in &written.kept {
+        if path == keeper::GITDUPE
+            && let Some(unreadable) = &written.unreadable_gitdupe
+        {
+            lines::write(
+                Level::Warning,
+                &unreadable_gitdupe(unreadable, Some(why), icase),
+            );
+            unreadable_warned = true;
+            continue;
+        }
         let restored = match why {
             Kept::BeyondALink(link) => link,
             Kept::Differs | Kept::Directory => path,
         };
-        let line = kept(path, why, written.project_tracks(restored), icase);
+        let line = kept(
+            path,
+            why,
+            written.project_tracks(restored),
+            written.nested_checkout_above(restored),
+            icase,
+        );
         lines::write(Level::Warning, &line);
+    }
+    if !unreadable_warned && let Some(unreadable) = &written.unreadable_gitdupe {
+        lines::write(Level::Warning, &unreadable_gitdupe(unreadable, None, icase));
     }
     for path in &written.unwritten {
         lines::write(Level::Warning, &unwritten(path));
     }
 }
 
+/// The warning for an outermost nested Git checkout directory holding privately tracked
+/// paths written, obstructed, or present on disk (`Holds/G2`).
+fn nested_checkout(checkout: &[u8]) -> Vec<u8> {
+    [
+        b"privately tracked paths inside ",
+        checkout,
+        b" lie in another Git repository's working tree; its own Git does not read \
+          .git/info/exclude and can stage them",
+    ]
+    .concat()
+}
+
 /// The line of a path that is not a directory where private files lie below it.
-fn obstructed(path: &[u8], standing: Standing, project_tracks: bool, icase: bool) -> Vec<u8> {
+fn obstructed(
+    path: &[u8],
+    standing: Standing,
+    project_tracks: bool,
+    nested: Option<&[u8]>,
+    icase: bool,
+) -> Vec<u8> {
     let what: &[u8] = match standing {
         Standing::SymbolicLink => {
             b" was kept: it is a symbolic link, so the private files below it were not \
@@ -211,36 +261,48 @@ fn obstructed(path: &[u8], standing: Standing, project_tracks: bool, icase: bool
         }
     };
     let listing = listing_command(path, icase);
-    let then: &[&[u8]] = if project_tracks {
-        &[
+    let restore = restore_command(path, icase);
+    let then: Vec<&[u8]> = if project_tracks {
+        vec![
             b"; the project tracks a path at or below it, so they are not to be written \
               there: '",
             &listing,
             b"' run from the root lists them, and 'git dupe show HEAD:<file>' prints each",
         ]
+    } else if let Some(checkout) = nested {
+        vec![
+            b"; it lies inside the nested Git checkout ",
+            checkout,
+            b", so they are not to be written there: '",
+            &listing,
+            b"' run from the root lists them, and 'git dupe show HEAD:<file>' prints each",
+        ]
     } else {
-        &[
+        vec![
             b"; move it aside, then '",
-            &restore_command(path, icase),
+            &restore,
             b"' run from the root writes them",
         ]
     };
-    [&[path, what][..], then].concat().concat()
+    [&[path, what][..], &then].concat().concat()
 }
 
 /// The line of a present path that differs from the checked-out version, where the project
-/// tracks, or does not, a path at or below the one a restore would name.
-fn kept(path: &[u8], why: &Kept, project_tracks: bool, icase: bool) -> Vec<u8> {
+/// tracks, or a nested Git checkout holds, the path a restore would name.
+fn kept(
+    path: &[u8],
+    why: &Kept,
+    project_tracks: bool,
+    nested: Option<&[u8]>,
+    icase: bool,
+) -> Vec<u8> {
+    if project_tracks {
+        return kept_project_tracks(path, why);
+    }
+    if let Some(checkout) = nested {
+        return kept_inside_nested(path, why, checkout);
+    }
     match why {
-        Kept::Differs if project_tracks => [
-            path,
-            b" was kept: the project tracks it, so this is the project's file, and the \
-              private version written there would be a change to it that a public \
-              'git add' stages; '",
-            &show_command(path),
-            b"' prints the private version, to keep under another name",
-        ]
-        .concat(),
         Kept::Differs => [
             path,
             b" was kept as it was and differs from the private repository's version; '",
@@ -250,31 +312,12 @@ fn kept(path: &[u8], why: &Kept, project_tracks: bool, icase: bool) -> Vec<u8> {
             b"' run from the root replaces it",
         ]
         .concat(),
-        Kept::Directory if project_tracks => [
-            path,
-            b" was kept: it is a directory where the private repository has a file, and \
-              the project tracks a path at or below it, so the file is not to be written \
-              there; '",
-            &show_command(path),
-            b"' prints it",
-        ]
-        .concat(),
         Kept::Directory => [
             path,
             b" was kept: it is a directory where the private repository has a file; \
               move it aside, then '",
             &restore_command(path, icase),
             b"' run from the root writes the file",
-        ]
-        .concat(),
-        Kept::BeyondALink(link) if project_tracks => [
-            path,
-            b" was kept: it lies beyond the symbolic link ",
-            link,
-            b", and the project tracks a path at or below that link, so the private files \
-              are not to be written there; '",
-            &show_command(path),
-            b"' prints this one",
         ]
         .concat(),
         Kept::BeyondALink(link) => [
@@ -286,6 +329,193 @@ fn kept(path: &[u8], why: &Kept, project_tracks: bool, icase: bool) -> Vec<u8> {
             b"' run from the root writes the private files below it",
         ]
         .concat(),
+    }
+}
+
+fn kept_project_tracks(path: &[u8], why: &Kept) -> Vec<u8> {
+    let show = show_command(path);
+    match why {
+        Kept::Differs => [
+            path,
+            b" was kept: the project tracks it, so this is the project's file, and the \
+              private version written there would be a change to it that a public \
+              'git add' stages; '",
+            &show,
+            b"' prints the private version, to keep under another name",
+        ]
+        .concat(),
+        Kept::Directory => [
+            path,
+            b" was kept: it is a directory where the private repository has a file, and \
+              the project tracks a path at or below it, so the file is not to be written \
+              there; '",
+            &show,
+            b"' prints it",
+        ]
+        .concat(),
+        Kept::BeyondALink(link) => [
+            path,
+            b" was kept: it lies beyond the symbolic link ",
+            link,
+            b", and the project tracks a path at or below that link, so the private files \
+              are not to be written there; '",
+            &show,
+            b"' prints this one",
+        ]
+        .concat(),
+    }
+}
+
+fn kept_inside_nested(path: &[u8], why: &Kept, checkout: &[u8]) -> Vec<u8> {
+    let show = show_command(path);
+    match why {
+        Kept::Differs => [
+            path,
+            b" was kept: it differs from the private repository's version and lies inside \
+              the nested Git checkout ",
+            checkout,
+            b", so the private version is not to be written there; '",
+            &show,
+            b"' prints the private version, to keep under another name",
+        ]
+        .concat(),
+        Kept::Directory => [
+            path,
+            b" was kept: it is a directory where the private repository has a file and \
+              lies inside the nested Git checkout ",
+            checkout,
+            b", so the file is not to be written there; '",
+            &show,
+            b"' prints it",
+        ]
+        .concat(),
+        Kept::BeyondALink(link) => [
+            path,
+            b" was kept: it lies beyond the symbolic link ",
+            link,
+            b" inside the nested Git checkout ",
+            checkout,
+            b", so the private files are not to be written there; '",
+            &show,
+            b"' prints this one",
+        ]
+        .concat(),
+    }
+}
+
+/// The warning for an unreadable `.gitdupe` kept on disk (or written from an unreadable
+/// `HEAD:.gitdupe`): never advises committing it, warns that public Git can stage returned
+/// files while no managed region is written until `.gitdupe` is readable UTF-8 and
+/// `git dupe status` runs, leads with saving it as UTF-8 or inspecting `HEAD:.gitdupe`,
+/// and preserves moving a directory or symbolic link aside before any `restore`.
+fn unreadable_gitdupe(unreadable: &UnreadableGitdupe, kept: Option<&Kept>, icase: bool) -> Vec<u8> {
+    const EXPOSURE: &[u8] = b"; while .gitdupe cannot be read, no managed region is \
+        written and public Git can stage returned files until .gitdupe is readable UTF-8 \
+        and 'git dupe status' runs";
+    let differs = kept.is_some();
+    let prefix = unreadable_gitdupe_prefix(unreadable, differs);
+    let remedy = unreadable_gitdupe_remedy(unreadable, differs, icase);
+    [&prefix[..], EXPOSURE, &remedy].concat()
+}
+
+fn unreadable_gitdupe_prefix(unreadable: &UnreadableGitdupe, differs: bool) -> Vec<u8> {
+    match (unreadable.kept_on_disk, differs) {
+        (Some(GitdupeKind::Directory), true) => {
+            b".gitdupe was kept: it is a directory where the private repository has a file \
+              and cannot be read as a file"
+                .to_vec()
+        }
+        (Some(GitdupeKind::Directory), false) => {
+            b".gitdupe was kept: it is a directory and cannot be read as a file".to_vec()
+        }
+        (Some(GitdupeKind::File), true) => [
+            &b".gitdupe was kept as it was and differs from the private repository's \
+              version, but cannot be read as a file ("[..],
+            &unreadable.cause,
+            b")",
+        ]
+        .concat(),
+        (Some(GitdupeKind::File | GitdupeKind::SymbolicLink), _) => [
+            &b".gitdupe was kept as it was and cannot be read as a file ("[..],
+            &unreadable.cause,
+            b")",
+        ]
+        .concat(),
+        (None, _) => [
+            &b".gitdupe cannot be read as a file ("[..],
+            &unreadable.cause,
+            b")",
+        ]
+        .concat(),
+    }
+}
+
+fn unreadable_gitdupe_remedy(
+    unreadable: &UnreadableGitdupe,
+    differs: bool,
+    icase: bool,
+) -> Vec<u8> {
+    let show = show_command(keeper::GITDUPE);
+    let restore = restore_command(keeper::GITDUPE, icase);
+    match (unreadable.kept_on_disk, differs, unreadable.in_head) {
+        (Some(GitdupeKind::Directory), true, _) => [
+            &b"; inspect the private version with '"[..],
+            &show,
+            b"' and, if it is a readable UTF-8 file, move it aside, then '",
+            &restore,
+            b"' run from the root writes the file (otherwise move it aside, save a UTF-8 \
+              .gitdupe, and run 'git dupe status')",
+        ]
+        .concat(),
+        (Some(GitdupeKind::Directory), false, true) => [
+            &b"; move it aside and save a UTF-8 .gitdupe (or inspect '"[..],
+            &show,
+            b"'), then run 'git dupe status'",
+        ]
+        .concat(),
+        (Some(GitdupeKind::Directory), false, false) => b"; move it aside and save a UTF-8 \
+            .gitdupe (or leave it absent), then run 'git dupe status'"
+            .to_vec(),
+        (Some(GitdupeKind::SymbolicLink), true, _) => [
+            &b"; save its target as UTF-8 and run 'git dupe status', or inspect the private \
+              version with '"[..],
+            &show,
+            b"' and, if it is a readable UTF-8 file, move the link aside, then '",
+            &restore,
+            b"' run from the root writes the file",
+        ]
+        .concat(),
+        (Some(GitdupeKind::SymbolicLink), false, true) | (None, _, true)
+            if unreadable.after_checkout == GitdupeKind::SymbolicLink =>
+        {
+            [
+                &b"; save its target as UTF-8 (or inspect '"[..],
+                &show,
+                b"') or move the link aside, then run 'git dupe status'",
+            ]
+            .concat()
+        }
+        (Some(GitdupeKind::SymbolicLink), false, false) => b"; save its target as UTF-8 \
+            or move the link aside, then run 'git dupe status'"
+            .to_vec(),
+        (Some(GitdupeKind::File), true, _) => [
+            &b"; save .gitdupe as UTF-8 and run 'git dupe status', or inspect the private \
+              version with '"[..],
+            &show,
+            b"' and, if it is a readable UTF-8 file, replace it with '",
+            &restore,
+            b"' run from the root",
+        ]
+        .concat(),
+        (_, false, true) | (None, _, true) => [
+            &b"; save .gitdupe as UTF-8 (or inspect '"[..],
+            &show,
+            b"'), then run 'git dupe status'",
+        ]
+        .concat(),
+        (_, false, false) | (None, _, false) => {
+            b"; save .gitdupe as UTF-8, then run 'git dupe status'".to_vec()
+        }
     }
 }
 
@@ -329,203 +559,4 @@ fn restore_command(path: &[u8], icase: bool) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(words: &[&str]) -> Vec<Vec<u8>> {
-        words.iter().map(|word| word.as_bytes().to_vec()).collect()
-    }
-
-    fn cloned<'w>(url: &'w str, branch: Option<&'w str>) -> Asked<'w> {
-        Asked::Clone {
-            url: url.as_bytes(),
-            branch: branch.map(str::as_bytes),
-        }
-    }
-
-    #[test]
-    fn clone_reads_one_url_and_one_branch() {
-        assert_eq!(read(&words(&["u"])), cloned("u", None));
-        assert_eq!(read(&words(&["u", "-b", "x"])), cloned("u", Some("x")));
-        assert_eq!(read(&words(&["-b", "x", "u"])), cloned("u", Some("x")));
-        assert_eq!(read(&words(&["--", "u"])), cloned("u", None));
-        assert_eq!(read(&words(&["u", "--"])), cloned("u", None));
-        assert_eq!(
-            read(&words(&["-b", "x", "--", "u"])),
-            cloned("u", Some("x"))
-        );
-        assert_eq!(read(&words(&["./-x"])), cloned("./-x", None));
-        assert_eq!(read(&words(&["x=y"])), cloned("x=y", None));
-        assert_eq!(read(&words(&[""])), cloned("", None));
-        // The last branch given stands.
-        assert_eq!(
-            read(&words(&["-b", "x", "u", "-b", "feature/y"])),
-            cloned("u", Some("feature/y"))
-        );
-        let not_utf8 = [b"caf\xe9".to_vec(), b"-b".to_vec(), b"\xff".to_vec()];
-        assert_eq!(
-            read(&not_utf8),
-            Asked::Clone {
-                url: &b"caf\xe9"[..],
-                branch: Some(&b"\xff"[..]),
-            }
-        );
-    }
-
-    #[test]
-    fn any_other_word_is_a_misuse() {
-        for (misuse, fault) in [
-            (&[][..], NO_URL),
-            (&["--"], NO_URL),
-            (&["-b", "x"], NO_URL),
-            (&["u", "extra"], AN_OPERAND),
-            (&["u", "--", "extra"], AN_OPERAND),
-            (&["--", "u", "extra"], AN_OPERAND),
-            (&["--depth", "1", "u"], AN_OPTION),
-            (&["u", "--depth=1"], AN_OPTION),
-            (&["--branch", "x", "u"], AN_OPTION),
-            (&["--branch=x", "u"], AN_OPTION),
-            (&["-bx", "u"], AN_OPTION),
-            (&["-q", "u"], AN_OPTION),
-            (&["-", "u"], AN_OPTION),
-            (&["u", "-b"], NO_BRANCH),
-            (&["-b"], NO_BRANCH),
-            // A word Git would read as an option of its own.
-            (&["--", "-x"], DASHED_URL),
-            (&["--", "--upload-pack=x"], DASHED_URL),
-            (&["u", "-b", "--list"], DASHED_BRANCH),
-            (&["-b", "--", "u"], DASHED_BRANCH),
-            (&["-b", "-", "u"], DASHED_BRANCH),
-        ] {
-            assert_eq!(read(&words(misuse)), Asked::Misused(fault), "{misuse:?}");
-        }
-    }
-
-    #[test]
-    fn a_help_request_anywhere_before_the_end_of_options_decides() {
-        for request in [
-            &["-h"][..],
-            &["--help"],
-            &["u", "-h"],
-            &["-b", "-h"],
-            &["--depth", "1", "--help"],
-            &["u", "extra", "-h", "--", "y"],
-        ] {
-            assert_eq!(read(&words(request)), Asked::Help, "{request:?}");
-        }
-        assert_eq!(read(&words(&["--", "-h"])), Asked::Misused(DASHED_URL));
-    }
-
-    #[test]
-    fn each_warning_names_its_path_and_the_command_that_writes_the_private_version() {
-        let lines = [
-            obstructed(b"notes", Standing::File, false, false),
-            obstructed(b"lnk", Standing::SymbolicLink, false, false),
-            kept(b".env.local", &Kept::Differs, false, false),
-            kept(b"conf", &Kept::Directory, false, false),
-            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), false, false),
-        ];
-        let named = [&b"notes"[..], b"lnk", b".env.local", b"conf", b"lnk"];
-        for (line, path) in lines.iter().zip(named) {
-            let restore = [&b"'git dupe restore -- "[..], path, b"'"].concat();
-            assert!(holds(line, &restore), "{line:?}");
-        }
-        for (index, line) in lines.iter().enumerate() {
-            assert!(lines[..index].iter().all(|earlier| earlier != line));
-        }
-        // The file kept as it was is kept by committing that one path.
-        assert!(holds(
-            &lines[2],
-            b"'git dupe commit -- .env.local' run from the root"
-        ));
-        // With `GIT_ICASE_PATHSPECS` active, pathspec commands neutralize it while `show`
-        // needs no override.
-        let icase = kept(b"notes", &Kept::Differs, false, true);
-        assert!(holds(
-            &icase,
-            b"'GIT_ICASE_PATHSPECS=0 git dupe commit -- notes' run from the root"
-        ));
-        assert!(holds(
-            &icase,
-            b"'GIT_ICASE_PATHSPECS=0 git dupe restore -- notes' run from the root"
-        ));
-    }
-
-    #[test]
-    fn no_warning_offers_a_restore_where_the_project_tracks_a_path_at_or_below_it() {
-        let lines = [
-            obstructed(b"notes", Standing::File, true, false),
-            obstructed(b"lnk", Standing::SymbolicLink, true, false),
-            kept(b"AGENTS.md", &Kept::Differs, true, false),
-            kept(b"conf", &Kept::Directory, true, false),
-            kept(b"lnk/a", &Kept::BeyondALink(b"lnk".to_vec()), true, false),
-            unwritten(b"README.md"),
-        ];
-        for line in &lines {
-            assert!(!holds(line, b"restore"), "{line:?}");
-            assert!(!holds(line, b"commit"), "{line:?}");
-            assert!(holds(line, b"'git dupe show HEAD:"), "{line:?}");
-            assert!(holds(line, b"the project tracks"), "{line:?}");
-        }
-        assert!(holds(&lines[2], b"'git dupe show HEAD:AGENTS.md'"));
-        assert!(holds(&lines[5], b"'git dupe show HEAD:README.md'"));
-    }
-
-    #[test]
-    fn the_shown_version_is_one_shell_word_and_no_pathspec() {
-        assert_eq!(show_command(b"AGENTS.md"), b"git dupe show HEAD:AGENTS.md");
-        assert_eq!(
-            show_command(b"two $words/a b"),
-            b"git dupe show \"HEAD:two \\$words/a b\""
-        );
-        assert_eq!(
-            show_command(b"star*.txt"),
-            b"git dupe show \"HEAD:star*.txt\""
-        );
-        // An obstruction above a path the project tracks names how to list what it holds.
-        assert!(holds(
-            &obstructed(b"two $words", Standing::File, true, false),
-            b"'git dupe ls-files -- \"two \\$words\"' run from the root lists them"
-        ));
-        assert!(holds(
-            &obstructed(b"notes", Standing::File, true, true),
-            b"'GIT_ICASE_PATHSPECS=0 git dupe ls-files -- notes' run from the root lists them"
-        ));
-    }
-
-    #[test]
-    fn no_branch_hint_adapts_for_another_worktree_and_keeps_bare_flow() {
-        let bare = no_branch_hint(None);
-        assert!(holds(&bare, b"no branch yet"));
-        assert!(holds(&bare, b"'git dupe push -u origin HEAD'"));
-        assert!(!holds(&bare, b"merge <name>"));
-
-        let main = no_branch_hint(Some(&Worktree::Main));
-        assert!(holds(&main, b"the main worktree"));
-        assert!(holds(&main, b"no branch yet"));
-        assert!(holds(
-            &main,
-            b"'git dupe push origin HEAD:refs/heads/<name>'"
-        ));
-        assert!(holds(
-            &main,
-            b"neither checked out nor already a branch or tag there"
-        ));
-        assert!(holds(
-            &main,
-            b"'git dupe merge <name>' (with --allow-unrelated-histories if the main worktree also committed), run in the main worktree"
-        ));
-        assert!(!holds(&main, b"push -u origin HEAD"));
-
-        let linked = no_branch_hint(Some(&Worktree::Linked(b"agent".to_vec())));
-        assert!(holds(&linked, b"worktree agent"));
-        assert!(holds(
-            &linked,
-            b"'git dupe merge <name>' (with --allow-unrelated-histories if worktree agent also committed), run in worktree agent"
-        ));
-    }
-
-    fn holds(line: &[u8], part: &[u8]) -> bool {
-        line.windows(part.len()).any(|window| window == part)
-    }
-}
+mod tests;
