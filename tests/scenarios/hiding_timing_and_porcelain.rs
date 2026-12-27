@@ -378,8 +378,10 @@ fn teardown_literal_pathspecs_add_needs_pathspec_env_vars_unset() {
                 .run();
             assert_eq!(blocked.end, End::Code(128), "{var}: {blocked:?}");
         }
+        // Keep the metacharacter path single-quoted inside the script: MSYS `sh.exe` on
+        // Windows glob-expands unquoted native argv words holding `[` before `$1` runs.
         let script = "unset GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS; \
-                      git --literal-pathspecs dupe git add -f -- \"$1\"";
+                      git --literal-pathspecs dupe git add -f -- 'drafts/[ab].local'";
         for vars in [
             &[("GIT_ICASE_PATHSPECS", "1")][..],
             &[("GIT_GLOB_PATHSPECS", "1")][..],
@@ -390,9 +392,7 @@ fn teardown_literal_pathspecs_add_needs_pathspec_env_vars_unset() {
                 ("GIT_NOGLOB_PATHSPECS", "1"),
             ][..],
         ] {
-            let mut cmd = s
-                .program(s.shell(), ["-c", script, "_", "drafts/[ab].local"])
-                .from(&root);
+            let mut cmd = s.program(s.shell(), ["-c", script]).from(&root);
             for &(k, v) in vars {
                 cmd = cmd.variable(k, v);
             }
