@@ -1,5 +1,5 @@
-//! `install.sh`, run as the line a reader pastes runs it: `sh` reading the script on its
-//! standard input, from a directory of its own, with the scenario's `HOME`, a `TMPDIR` of
+//! `install.sh`, fed on `sh`'s standard input (the outer pasted `sh -c` line is in
+//! `install_pasted_line`), from a directory of its own, with the scenario's `HOME`, a `TMPDIR` of
 //! its own, and `GIT_DUPE_RELEASES_URL` naming a stand-in for GitHub's releases pages on
 //! the loopback interface (`harness/release_site.rs`), so that nothing here asks another
 //! machine. The stand-in's latest release holds the archive this check command made and

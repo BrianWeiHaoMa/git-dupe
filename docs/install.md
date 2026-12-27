@@ -12,7 +12,7 @@ section, [On Windows](#on-windows); the sections before it are for Linux and mac
 On x86-64 or ARM64 Linux, and on macOS, paste:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh | sh
+(script=$(curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh) && test -n "$script" && sh -c "$script")
 ```
 
 The script, [`install.sh`](../install.sh) in this repository, finds the latest release,
@@ -24,10 +24,12 @@ It asks nothing, needs no `sudo`, and writes nothing else outside a temporary di
 it removes. It needs `curl`, `tar`, and `shasum` or `sha256sum`, which macOS and the
 usual Linux distributions have.
 
-A failure before the two copies installs nothing, and each copy replaces its file by a
-rename, so an interrupted run leaves each file as it was or installed, and running the
-line again completes it. Run later, the same line installs the newest release over the
-one installed.
+The subshell downloads the full script first so a failed or empty download exits
+non-zero without running anything or setting variables in your shell. A failure before
+the two copies installs nothing, and each copy replaces its file by a rename, so an
+interrupted run leaves each file as it was or installed, and running the line again
+completes it. Run later, the same line installs the newest release over the one
+installed.
 
 When `~/.local/bin` is not on `PATH`, as on macOS by default, the script ends with the
 line to add to your shell's startup file; `man git-dupe` finds the page through the same

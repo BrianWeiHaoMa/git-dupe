@@ -10,6 +10,16 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ### Fixed
 
+- The published Unix pasted install command in `README.md`, `docs/install.md`, and
+  `install.sh` now downloads `install.sh` inside a subshell before running it
+  (`(script=$(curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh) && test -n "$script" && sh -c "$script")`),
+  so a failed, interrupted, or empty download exits non-zero without running anything or
+  leaving `script` set in the caller's shell (while a truncated script cut before its
+  final `main` call still installs nothing), keeping `install.ps1` and archive SHA-256
+  verification unchanged; `CONTRIBUTING.md` now scopes Windows `cmd`
+  `GIT_DUPE_CHECK_RELEASES` focused runs to a child `cmd /c` shell, and `RELEASING.md`
+  step 5 now instructs unsetting any inherited `GIT_DUPE_CHECK_RELEASES` cleanly per
+  shell and verifying the `scenarios: under Git …` startup line lists every release.
 - Help texts (`general`, `hide`, `unhide`), `git dupe hide`'s absent-path hint,
   `git-dupe(1)` (`EXAMPLES`, `HIDDEN AND PRIVATE`, `WORKTREES`), and human documentation
   (`docs/how-it-works.md`, `docs/questions.md`, `docs/use-cases.md`) now clarify hiding

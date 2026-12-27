@@ -20,7 +20,7 @@ codes.
 On x86-64 or ARM64 Linux, or on macOS, with Git 2.43.0 or newer, below 3.0.0:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh | sh
+(script=$(curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh) && test -n "$script" && sh -c "$script")
 ```
 
 It puts the latest release's executable in `~/.local/bin` and its manual page in

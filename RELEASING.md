@@ -168,18 +168,31 @@ the workflow refuses a tag whose version has no such section, or an empty one.
 
 ### 5. Run the checks
 
+First make sure `GIT_DUPE_CHECK_RELEASES` is unset in the shell so no earlier focused
+setting narrows the matrix:
+
+- In POSIX `sh`, `bash`, or `zsh`: `unset GIT_DUPE_CHECK_RELEASES` (not
+  `GIT_DUPE_CHECK_RELEASES=""`, which leaves it set empty and fails the run).
+- In PowerShell: `Remove-Item Env:GIT_DUPE_CHECK_RELEASES -ErrorAction SilentlyContinue`.
+- In `cmd` on Windows: `set GIT_DUPE_CHECK_RELEASES=` on its own line with no trailing
+  spaces, or `set "GIT_DUPE_CHECK_RELEASES="` (avoid `set GIT_DUPE_CHECK_RELEASES= && …`,
+  whose space before `&&` leaves a blank value that fails the run).
+
 ```console
 $ cargo test
 $ cargo fmt --check
 $ cargo clippy --all-targets -- -D warnings
 ```
 
-All three pass on a Linux machine, on a Mac, and on a Windows 11 machine, since a release
-ships for all three. `cargo test` is the delivery check: every unit check, and every
-scenario under every listed Git release, the 100,000-file scenario `scale` among them. The
-workflows run a focused form that leaves `scale` out, so these runs are the ones that hold
-a release to the counted Git runs among 100,000 files and their one-second bound, on each
-platform.
+Check the `scenarios: under Git …` line `cargo test` prints on standard error at
+startup and confirm it lists every release in `LISTED` (from `2.43.0` through the
+newest listed release), because the reported test count looks the same under a narrowed
+selection. All three pass on a Linux machine, on a Mac, and on a Windows 11 machine,
+since a release ships for all three. `cargo test` is the delivery check: every unit
+check, and every scenario under every listed Git release, the 100,000-file scenario
+`scale` among them. The workflows run a focused form that leaves `scale` out, so these
+runs are the ones that hold a release to the counted Git runs among 100,000 files and
+their one-second bound, on each platform.
 What the checks need, and what each costs, is in the `Checks` section of
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 

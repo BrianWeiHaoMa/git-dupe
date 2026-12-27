@@ -97,8 +97,8 @@ pub use release_archive::{
     windows_install_note, windows_powershell, zip_members,
 };
 pub use release_build::tested_executable;
-pub use release_site::ReleaseSite;
-pub use releases::oldest_supported;
+pub use release_site::{ReleaseSite, ScriptResponse, ScriptServer};
+pub use releases::{LISTED, oldest_supported};
 pub use remotes::{
     Everything, MANY_URLS, PROJECT_URL, SecondMachine, Transfer, commit_here, committing, diverged,
     dupe_clone, remote_moves_on, the_fetch_hint_after,

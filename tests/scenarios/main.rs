@@ -29,10 +29,11 @@
 //! `readme`: the `git dupe` lines the README shows are the page's first command lines,
 //! in order, which `manual_page_commands` runs, so that a change to the page's command
 //! lines as far as the README shows them fails there until the README follows it. The
-//! scenarios of `install` run `install.sh` as the pasted line runs it, against a stand-in
-//! for the releases pages on the loopback interface, and the plain `#[test]`s of
-//! `install_lines` pin the install lines `README.md` and `docs/install.md` show: the
-//! pasted line, and in `docs/install.md` the install note's lines, all of them, which
+//! scenarios of `install` feed `install.sh` on standard input against a stand-in for the
+//! releases pages on the loopback interface, `install_pasted_line` runs the exact outer
+//! pasted shell command from `README.md` against a loopback script server and that
+//! stand-in, and the plain `#[test]`s of `install_lines` pin the install lines `README.md`,
+//! `docs/install.md`, and the install script headers show: the pasted line, and in `docs/install.md` the install note's lines, all of them, which
 //! `release_archive` follows, so that a change to any of them fails there until the
 //! documents follow it. The plain `#[test]`s of `docs` hold every `git dupe` line of a
 //! `sh` block in a page under `docs/` to the manual page: each is a command line of one
@@ -113,6 +114,7 @@ mod init_template;
 mod init_worktree_config;
 mod install;
 mod install_lines;
+mod install_pasted_line;
 mod install_powershell;
 mod isolation;
 mod killed;

@@ -47,10 +47,14 @@ fn raw_address(script: &str) -> String {
     format!("https://raw.githubusercontent.com/{named}/main/{script}")
 }
 
-/// The line a reader pastes into a POSIX shell: `install.sh`, fetched by `curl` and run by
-/// `sh`.
+/// The line a reader pastes into a POSIX shell: `install.sh`, fetched by `curl` in a
+/// subshell, checked non-empty, and run by `sh -c` so outer download failures propagate
+/// without leaving `script` set in the caller's shell.
 fn pasted_line() -> String {
-    format!("curl -fsSL {} | sh", raw_address("install.sh"))
+    format!(
+        r#"(script=$(curl -fsSL {}) && test -n "$script" && sh -c "$script")"#,
+        raw_address("install.sh")
+    )
 }
 
 /// The line a reader pastes into PowerShell: `install.ps1`, fetched by `irm` and run by
@@ -116,6 +120,65 @@ fn the_readme_and_the_install_page_show_the_pasted_lines() {
         shown_powershell_lines("docs/install.md"),
         on_windows,
         "docs/install.md's `powershell` blocks do not hold the Windows lines alone"
+    );
+    let unix_raw = raw_address("install.sh");
+    for doc in ["README.md", "docs/install.md"] {
+        let text = repository_text(doc);
+        assert_eq!(
+            text.matches(&unix_raw).count(),
+            1,
+            "{doc} mentions {unix_raw} outside its single authorized fenced install command"
+        );
+    }
+}
+
+/// The leading comment block of `install.sh` and `install.ps1` shows only the exact pasted
+/// line for that script, with no unchecked `curl ... | sh` spelling remaining anywhere in
+/// `install.sh`.
+#[test]
+fn the_install_script_headers_show_the_exact_pasted_lines() {
+    let unix_pasted = pasted_line();
+    let unix_raw = raw_address("install.sh");
+    let unix_script = repository_text("install.sh");
+    let unix_header: Vec<&str> = unix_script
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .collect();
+    let expected_unix_header = format!("#   {unix_pasted}");
+    assert!(
+        unix_header.contains(&expected_unix_header.as_str()),
+        "install.sh header comment does not show `{expected_unix_header}`: {unix_header:?}"
+    );
+    let unix_raw_lines: Vec<&str> = unix_script
+        .lines()
+        .filter(|line| line.contains(&unix_raw))
+        .collect();
+    assert_eq!(
+        unix_raw_lines,
+        [expected_unix_header.as_str()],
+        "install.sh shows an unexpected line naming {unix_raw}: {unix_raw_lines:?}"
+    );
+
+    let ps_pasted = pasted_powershell_line();
+    let ps_raw = raw_address("install.ps1");
+    let ps_script = repository_text("install.ps1");
+    let ps_header: Vec<&str> = ps_script
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .collect();
+    let expected_ps_header = format!("#   {ps_pasted}");
+    assert!(
+        ps_header.contains(&expected_ps_header.as_str()),
+        "install.ps1 header comment does not show `{expected_ps_header}`: {ps_header:?}"
+    );
+    let ps_raw_lines: Vec<&str> = ps_script
+        .lines()
+        .filter(|line| line.contains(&ps_raw))
+        .collect();
+    assert_eq!(
+        ps_raw_lines,
+        [expected_ps_header.as_str()],
+        "install.ps1 shows an unexpected line naming {ps_raw}: {ps_raw_lines:?}"
     );
 }
 

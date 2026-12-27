@@ -3,7 +3,7 @@
 # ~/.local/bin and its manual page into ~/.local/share/man/man1, the two copies the
 # release's INSTALL note makes. Run it as
 #
-#   curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh | sh
+#   (script=$(curl -fsSL https://raw.githubusercontent.com/BrianWeiHaoMa/git-dupe/main/install.sh) && test -n "$script" && sh -c "$script")
 #
 # It reads the latest release's tag from the releases pages, downloads the archive of
 # this machine's platform and architecture and its .sha256, checks the archive's
@@ -12,8 +12,8 @@
 # installed, and running it again completes the install. Every failure before that
 # installs nothing. It runs under any POSIX sh on x86-64 and ARM64 Linux and on macOS
 # and needs curl, tar, uname, mktemp, and shasum or sha256sum. It never reads standard
-# which holds this script when it is piped, and writes nothing else outside a temporary
-# directory it removes.
+# input, even if piped, and writes nothing else outside a temporary directory it
+# removes.
 #
 # GIT_DUPE_RELEASES_URL, when set, replaces the base of the releases pages,
 # https://github.com/BrianWeiHaoMa/git-dupe/releases, for the repository's checks, which
@@ -21,8 +21,8 @@
 # paths: <base>/latest redirecting to <base>/tag/<tag>, and each file of a release under
 # <base>/download/<tag>/. Only this script and install.ps1 read it.
 #
-# Every command stands in a function and the last line calls the first, because sh runs
-# a piped script as it arrives: a download cut short defines functions and runs nothing.
+# Every command stands in a function and the last line calls the first, so a script cut
+# short before that final `main` line defines functions and runs nothing.
 
 say() {
   printf '%s\n' "$*"
