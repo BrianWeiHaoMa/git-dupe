@@ -534,8 +534,9 @@ const PAGE_EXPLANATIONS: [(&str, &[&str]); 5] = [
             "a merge, or a pull, that fails and leaves a merge in progress",
             "a checkout -m or switch -m to another branch whose changes conflict",
             "get the hint that names git dupe add <path>, git dupe merge --continue, and git dupe merge --abort",
-            "A merge paused by --no-commit or --squash with a pending autostash (exiting 0 with nothing unmerged) gets a hint naming git dupe commit (with staged changes or --allow-empty), git dupe merge --abort while a merge stands, and git dupe merge --quit, cautioning that plain git stash pop acts on the project's repository.",
+            "A merge paused by --no-commit or --squash with a pending autostash (exiting 0 with nothing unmerged) gets a hint leading with git dupe merge --quit to save it in git dupe stash list preserving any distinct staged version (ending the merge and clearing MERGE_HEAD while a merge stands, leaving the index and working tree as they stand), or, when none needs keeping, git dupe commit (with staged changes or --allow-empty) and git dupe merge --abort while a merge stands to attempt to reapply it (saving it in git dupe stash list if reapplication fails), cautioning that plain git stash pop acts on the project's repository.",
             "When a completing git dupe commit reapplies that autostash with conflicts (exiting 0 leaving unmerged entries), it gets the same autostash conflict hint as merge, rebase, and pull.",
+            "That hint, like the carried-conflict hint below where Git keeps a stash entry, cautions to recover or confirm unneeded any distinct staged version in stash@{0}^2 before git dupe stash drop and recommends git dupe stash pop --index (where Git keeps the entry on conflict; on a clean index or after clearing any partial application, git dupe stash pop --no-index when restoring the staged state conflicts and no distinct staged version needs keeping, or git dupe stash apply --no-index to keep the entry).",
             "gets a hint naming git dupe add <path> and git dupe rm <path> for an ordinary filename, and git --literal-pathspecs dupe git add -- <path> or git --literal-pathspecs dupe rm -- <path>",
             "A checkout -m or switch -m (including prefixes of --merge) that moves HEAD with carried conflicts gets the conflict recovery hint ahead of the detached-HEAD hint; when HEAD is detached it notes detachment and names git dupe switch -c <new-branch-name> once conflicts are resolved rather than an immediate git dupe switch -.",
             "A checkout -m given paths re-creates their conflicts and switches no branch: it gets no hint.",
@@ -604,6 +605,10 @@ fn the_page_explains_what_the_general_text_has_no_room_for() {
             assert!(
                 !text.contains("or with :/<path>"),
                 "{heading}: still recommends unguarded :/<path> from a subdirectory"
+            );
+            assert!(
+                !text.contains("naming git dupe commit (with staged changes or --allow-empty), git dupe merge --abort while a merge stands, and git dupe merge --quit"),
+                "{heading}: still leads paused-autostash guidance with commit before merge --quit"
             );
         }
     }

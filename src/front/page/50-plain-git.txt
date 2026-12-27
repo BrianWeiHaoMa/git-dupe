@@ -141,12 +141,23 @@ refuses while it stands, get the hint that names git dupe add <path>, git dupe
 merge --continue, and git dupe merge --abort, where Git's own message says only
 to fix the conflicts and commit; for a pull it comes in place of any other
 except a stopped rebase. A merge paused by --no-commit or --squash with a
-pending autostash (exiting 0 with nothing unmerged) gets a hint naming git dupe
-commit (with staged changes or --allow-empty), git dupe merge --abort while a
-merge stands, and git dupe merge --quit, cautioning that plain git stash pop
-acts on the project's repository. When a completing git dupe commit reapplies
-that autostash with conflicts (exiting 0 leaving unmerged entries), it gets the
-same autostash conflict hint as merge, rebase, and pull. A commit, cherry-pick,
+pending autostash (exiting 0 with nothing unmerged) gets a hint leading with
+git dupe merge --quit to save it in git dupe stash list preserving any distinct
+staged version (ending the merge and clearing MERGE_HEAD while a merge stands,
+leaving the index and working tree as they stand), or, when none needs keeping,
+git dupe commit (with staged changes or --allow-empty) and git dupe merge
+--abort while a merge stands to attempt to reapply it (saving it in git dupe
+stash list if reapplication fails), cautioning that plain git stash pop acts on
+the project's repository. When a completing git dupe commit reapplies that
+autostash with conflicts (exiting 0 leaving unmerged entries), it gets the same
+autostash conflict hint as merge, rebase, and pull. That hint, like the
+carried-conflict hint below where Git keeps a stash entry, cautions to recover
+or confirm unneeded any distinct staged version in stash@{0}^2 before git dupe
+stash drop and recommends git dupe stash pop --index (where Git keeps the entry
+on conflict; on a clean index or after clearing any partial application, git
+dupe stash pop --no-index when restoring the staged state conflicts and no
+distinct staged version needs keeping, or git dupe stash apply --no-index to
+keep the entry). A commit, cherry-pick,
 revert, merge, or pull that exits 128 while unmerged entries stand in the
 private index, and no stopped rebase or in-progress merge, cherry-pick, or
 revert hint decides first, gets a hint naming git dupe add <path> and git dupe

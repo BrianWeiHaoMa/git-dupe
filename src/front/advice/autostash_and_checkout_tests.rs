@@ -199,7 +199,9 @@ fn detaching_checkout_merge_prefers_conflict_hint_and_never_offers_switch_dash()
     for later in [
         "'git dupe stash drop'",
         "'git dupe reset --hard'",
-        "'git dupe stash pop'",
+        "'git dupe stash pop --index'",
+        "'git dupe stash pop --no-index'",
+        "'git dupe stash apply --no-index'",
     ] {
         assert!(line.find(later).unwrap() > conditioned, "{later}");
     }
@@ -250,9 +252,10 @@ fn new_hint_lines_name_git_dupe_commands_and_plain_git_project_effect() {
         (
             SQUASH_AUTOSTASH_PENDING,
             &[
+                "'git dupe merge --quit'",
+                "'git dupe stash list'",
                 "'git dupe commit'",
                 "--allow-empty",
-                "'git dupe merge --quit'",
                 "plain 'git stash pop'",
             ][..],
         ),
@@ -262,7 +265,9 @@ fn new_hint_lines_name_git_dupe_commands_and_plain_git_project_effect() {
                 "'git dupe add <path>'",
                 "'git dupe stash drop'",
                 "'git dupe reset --hard'",
-                "'git dupe stash pop'",
+                "'git dupe stash pop --index'",
+                "'git dupe stash pop --no-index'",
+                "'git dupe stash apply --no-index'",
                 "'git dupe switch -c <new-branch-name>'",
             ],
         ),
@@ -301,6 +306,87 @@ fn has_merge_message_or_head_finds_any_lstat_entry_of_the_three_names() {
         if crate::links_and_modes::symlink(&target, &path).is_ok() {
             assert!(has_merge_message_or_head(&scratch.0), "symlink {name}");
             crate::links_and_modes::remove_link(&path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn paused_merge_autostash_hints_lead_with_quit_to_preserve_staged_version() {
+    for (bytes, has_abort) in [
+        (MERGE_AUTOSTASH_PENDING, true),
+        (SQUASH_AUTOSTASH_PENDING, false),
+    ] {
+        let line = str::from_utf8(bytes).unwrap();
+        let quit = line.find("'git dupe merge --quit'").unwrap();
+        let stash_list = line.find("'git dupe stash list'").unwrap();
+        let qualified = line.find("when none needs keeping").unwrap();
+        let commit = line.find("'git dupe commit'").unwrap();
+        assert!(
+            line.contains("preserving any distinct staged version"),
+            "{line}"
+        );
+        assert!(line.contains("attempts to reapply them"), "{line}");
+        assert!(line.contains("if reapplication fails"), "{line}");
+        assert!(quit < stash_list, "stash list follows quit: {line}");
+        assert!(
+            quit < qualified && qualified < commit,
+            "quit before qualified commit: {line}"
+        );
+        if has_abort {
+            let abort = line.find("'git dupe merge --abort'").unwrap();
+            assert!(line.contains("clearing MERGE_HEAD"), "{line}");
+            assert!(
+                qualified < abort,
+                "abort qualified by none needs keeping: {line}"
+            );
+        } else {
+            assert!(
+                !line.contains("merge --abort") && !line.contains("MERGE_HEAD"),
+                "squash omits merge --abort and MERGE_HEAD: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn autostash_and_carried_conflict_hints_offer_stash_pop_index_and_fallbacks() {
+    for (bytes, conditioned) in [
+        (AUTOSTASH, false),
+        (MERGED_CHANGES, true),
+        (MERGED_CHANGES_DETACHED, true),
+    ] {
+        let line = str::from_utf8(bytes).unwrap();
+        assert!(
+            !line.contains("'git dupe stash pop'"),
+            "offered plain stash pop without --index: {line}"
+        );
+        for part in [
+            "'stash@{0}^2' is recovered or unneeded",
+            "'git dupe stash pop --index'",
+            "keeps the entry on conflict",
+            "clearing any partial application",
+            "'git dupe stash pop --no-index'",
+            "no distinct staged version",
+            "'git dupe stash apply --no-index'",
+            "keep the entry",
+        ] {
+            assert!(line.contains(part), "missing {part}: {line}");
+        }
+        if conditioned {
+            let guard = line.find("where Git also kept them").unwrap();
+            for cmd in [
+                "'git dupe stash drop'",
+                "'stash@{0}^2'",
+                "'git dupe reset --hard'",
+                "'git dupe stash pop --index'",
+                "'git dupe stash pop --no-index'",
+                "'git dupe stash apply --no-index'",
+            ] {
+                assert!(
+                    line.find(cmd).unwrap() > guard,
+                    "{cmd} unconditioned: {line}"
+                );
+            }
         }
     }
 }

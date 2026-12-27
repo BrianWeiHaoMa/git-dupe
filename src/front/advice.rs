@@ -156,26 +156,41 @@ pub(super) const MERGE: &[u8] = b"a private merge is in progress: once 'git dupe
 /// The line after a run whose autostash came back with conflicts: its one text.
 pub(super) const AUTOSTASH: &[u8] = b"the private changes Git stashed before merging or \
     rebasing came back with conflicts, and the stash entry still holds them: once \
-    'git dupe add <path>' has marked each conflict resolved, 'git dupe stash drop' drops \
-    the entry; or 'git dupe reset --hard' throws away the changes that came back, \
-    conflicts and all, and 'git dupe stash pop' applies the entry again later; plain \
-    'git add', 'git stash', and 'git reset' act on the project's repository";
+    'git dupe add <path>' has marked each conflict resolved and any distinct staged version \
+    in 'stash@{0}^2' is recovered or unneeded, 'git dupe stash drop' drops the entry; or \
+    'git dupe reset --hard' throws away the changes that came back, conflicts and all, and \
+    'git dupe stash pop --index' applies the entry again later preserving staged changes \
+    (Git keeps the entry on conflict; on a clean index, or after clearing any partial \
+    application, use 'git dupe stash pop --no-index' when restoring the staged state \
+    conflicts and no distinct staged version needs keeping, or \
+    'git dupe stash apply --no-index' to keep the entry); plain 'git add', 'git stash', and \
+    'git reset' act on the project's repository";
 
 /// The line after a `merge --no-commit --autostash` that exited 0 with nothing unmerged
-/// while `MERGE_AUTOSTASH` and `MERGE_HEAD` stand (`Holds/G19` entry 2, S12).
+/// while `MERGE_AUTOSTASH` and `MERGE_HEAD` stand (`Holds/G19` entry 2, S12): leads with
+/// `merge --quit` so any distinct staged version (`MERGE_AUTOSTASH^2`) is preserved in
+/// `stash list` instead of dropped when `commit` or `merge --abort` reapplies without
+/// `--index`.
 const MERGE_AUTOSTASH_PENDING: &[u8] = b"the private changes Git stashed before merging \
-    remain pending until the merge finishes or quits: 'git dupe commit' (with staged \
-    changes, or --allow-empty) finishes it and reapplies them, 'git dupe merge --abort' \
-    gives up the merge and reapplies them, and 'git dupe merge --quit' saves them as a \
-    stash entry; plain 'git stash pop' acts on the project's repository";
+    remain pending until the merge finishes or quits: run 'git dupe merge --quit' to end \
+    the merge and save them as a stash entry in 'git dupe stash list' preserving any \
+    distinct staged version (clearing MERGE_HEAD while leaving the index and working tree \
+    as they stand), or, when none needs keeping, 'git dupe commit' (with staged changes, or \
+    --allow-empty) finishes the merge and attempts to reapply them (saving them in \
+    'git dupe stash list' if reapplication fails) and 'git dupe merge --abort' gives it up \
+    and attempts to reapply them; plain 'git stash pop' acts on the project's repository";
 
 /// The line after a `merge --squash --autostash` that exited 0 with nothing unmerged while
-/// `MERGE_AUTOSTASH` stands without `MERGE_HEAD` (`Holds/G19` entry 2, S12): omits
+/// `MERGE_AUTOSTASH` stands without `MERGE_HEAD` (`Holds/G19` entry 2, S12): leads with
+/// `merge --quit` to preserve any distinct staged version in `stash list`, and omits
 /// `merge --abort`, which fails without `MERGE_HEAD`.
 const SQUASH_AUTOSTASH_PENDING: &[u8] = b"the private changes Git stashed before merging \
-    remain pending until the merge finishes or quits: 'git dupe commit' (with staged \
-    changes, or --allow-empty) finishes it and reapplies them, and 'git dupe merge --quit' \
-    saves them as a stash entry; plain 'git stash pop' acts on the project's repository";
+    remain pending until the merge finishes or quits: run 'git dupe merge --quit' to save \
+    them as a stash entry in 'git dupe stash list' preserving any distinct staged version \
+    (leaving the index and working tree as they stand), or, when none needs keeping, \
+    'git dupe commit' (with staged changes, or --allow-empty) finishes it and attempts to \
+    reapply them (saving them in 'git dupe stash list' if reapplication fails); plain \
+    'git stash pop' acts on the project's repository";
 
 /// The line after a command refused, exit 128, while the private index holds unmerged
 /// entries and no stopped rebase or in-progress merge, cherry-pick, or revert hint
@@ -198,9 +213,14 @@ const EMPTY_AMEND: &[u8] = b"where the private amend would have left the commit 
 // lose the change for good and `stash drop` has nothing to drop.
 const MERGED_CHANGES: &[u8] = b"the private changes carried across the switch came back with \
     conflicts: 'git dupe add <path>' marks each one resolved; where Git also kept them as a \
-    stash entry, as it does from 2.55.0, 'git dupe stash drop' then drops the entry, or \
+    stash entry, as it does from 2.55.0, 'git dupe stash drop' then drops the entry once \
+    any distinct staged version in 'stash@{0}^2' is recovered or unneeded, or \
     'git dupe reset --hard' throws away the changes that came back, conflicts and all, and \
-    'git dupe stash pop' applies the entry again later; plain 'git add', 'git stash', and \
+    'git dupe stash pop --index' applies the entry again later preserving staged changes \
+    (Git keeps the entry on conflict; on a clean index, or after clearing any partial \
+    application, use 'git dupe stash pop --no-index' when restoring the staged state \
+    conflicts and no distinct staged version needs keeping, or \
+    'git dupe stash apply --no-index' to keep the entry); plain 'git add', 'git stash', and \
     'git reset' act on the project's repository";
 
 // As `MERGED_CHANGES` when the switch also left `HEAD` detached (`Holds/G19` entry 8):
@@ -209,9 +229,14 @@ const MERGED_CHANGES: &[u8] = b"the private changes carried across the switch ca
 const MERGED_CHANGES_DETACHED: &[u8] = b"HEAD is now detached in the private repository and \
     the private changes carried across the switch came back with conflicts: \
     'git dupe add <path>' marks each one resolved; where Git also kept them as a stash \
-    entry, as it does from 2.55.0, 'git dupe stash drop' then drops the entry, or \
+    entry, as it does from 2.55.0, 'git dupe stash drop' then drops the entry once any \
+    distinct staged version in 'stash@{0}^2' is recovered or unneeded, or \
     'git dupe reset --hard' throws away the changes that came back, conflicts and all, and \
-    'git dupe stash pop' applies the entry again later; once conflicts are resolved, \
+    'git dupe stash pop --index' applies the entry again later preserving staged changes \
+    (Git keeps the entry on conflict; on a clean index, or after clearing any partial \
+    application, use 'git dupe stash pop --no-index' when restoring the staged state \
+    conflicts and no distinct staged version needs keeping, or \
+    'git dupe stash apply --no-index' to keep the entry); once conflicts are resolved, \
     'git dupe switch -c <new-branch-name>' keeps commits made here on a new branch; plain \
     'git add', 'git stash', 'git reset', and 'git switch' act on the project's repository";
 

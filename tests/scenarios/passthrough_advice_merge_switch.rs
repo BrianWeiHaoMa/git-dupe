@@ -10,18 +10,21 @@
 //! commit, is asked before the run and after one that exited 0, and the index,
 //! `ls-files -u -z`, only where `HEAD` moved (G22).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::harness::{
-    End, Scenario, asked_around, dupe_succeeds, hinted, private_add, private_alias, private_commit,
-    run_traced, run_words, under_each_release, unhinted, write,
+    End, Scenario, asked_around, dupe_succeeds, gits_then_one_hint, hinted, holds, private_add,
+    private_alias, private_commit, run_traced, run_words, under_each_release, unhinted, write,
 };
 
-const MERGED_CHANGES: [&[u8]; 4] = [
+const MERGED_CHANGES: [&[u8]; 6] = [
     b"'git dupe add <path>'",
     b"'git dupe stash drop'",
     b"'git dupe reset --hard'",
-    b"'git dupe stash pop'",
+    b"'git dupe stash pop --index'",
+    b"'git dupe stash pop --no-index'",
+    b"'git dupe stash apply --no-index'",
 ];
 
 /// An attached workspace whose private `main` and `side` differ in `notes.txt`, `main`
@@ -80,6 +83,7 @@ fn a_merge_across_a_switch_that_conflicts_ends_with_one_hint_under_every_release
         ] {
             let ours = hinted(s, &root, words, &MERGED_CHANGES);
             assert_eq!(ours.end, End::Code(0), "{words:?}: {ours:?}");
+            assert!(!holds(&ours.stderr, b"'git dupe stash pop'"), "{ours:?}");
             again(s, &root);
         }
         let public = s.git(["stash", "list"]).from(&root).succeeds();
@@ -211,6 +215,116 @@ fn changes_carried_to_another_commit_get_the_hint_whatever_head_names() {
             assert_eq!(ours.end, End::Code(0), "{words:?}: {ours:?}");
             s.private(&root).git(["reset", "-q", "--hard"]).succeeds();
             s.private(&root).git(["stash", "clear"]).succeeds();
+        }
+    });
+}
+
+fn assert_carried_hint(stderr: &[u8], detached: bool, words: &[&str]) {
+    for part in MERGED_CHANGES {
+        assert!(
+            holds(stderr, part),
+            "{words:?} missing {}: {}",
+            String::from_utf8_lossy(part),
+            String::from_utf8_lossy(stderr)
+        );
+    }
+    assert!(
+        !holds(stderr, b"'git dupe stash pop'"),
+        "{words:?} offered plain stash pop: {}",
+        String::from_utf8_lossy(stderr)
+    );
+    if detached {
+        assert!(holds(stderr, b"'git dupe switch -c <new-branch-name>'"));
+        assert!(!holds(stderr, b"'git dupe switch -'"));
+    }
+}
+
+fn verify_kept_stash_remedy(s: &Scenario, root: &Path, words: &[&str]) {
+    let saved_idx = s
+        .private(root)
+        .git(["show", "stash@{0}^2:notes.txt"])
+        .succeeds();
+    assert_eq!(saved_idx.stdout, b"staged-B\n", "{words:?}");
+
+    dupe_succeeds(s, root, &["reset", "-q", "--hard"]);
+    let idx_conflict = s.git(["dupe", "stash", "pop", "--index"]).from(root).run();
+    assert_ne!(idx_conflict.end, End::Code(0), "{words:?}");
+    let unmerged = |s: &Scenario| {
+        !s.private(root)
+            .git(["ls-files", "-u", "-z"])
+            .succeeds()
+            .stdout
+            .is_empty()
+    };
+    let has_stash = |s: &Scenario| {
+        !s.private(root)
+            .git(["stash", "list", "--format=%H"])
+            .succeeds()
+            .stdout
+            .is_empty()
+    };
+    assert!(!unmerged(s), "{words:?}: index failure applies nothing");
+    s.private(root)
+        .git(["config", "stash.index", "true"])
+        .succeeds();
+    let apply_no_idx = s
+        .git(["dupe", "stash", "apply", "--no-index"])
+        .from(root)
+        .run();
+    assert_ne!(apply_no_idx.end, End::Code(0), "{words:?}");
+    assert!(unmerged(s), "{words:?}: apply --no-index must run merge");
+    assert!(has_stash(s), "{words:?}: apply --no-index must keep stash");
+
+    dupe_succeeds(s, root, &["reset", "-q", "--hard"]);
+    dupe_succeeds(s, root, &["switch", "-q", "main"]);
+    dupe_succeeds(s, root, &["stash", "pop", "--index", "-q"]);
+    let restored_idx = s.private(root).git(["show", ":notes.txt"]).succeeds();
+    assert_eq!(restored_idx.stdout, b"staged-B\n", "{words:?}");
+    assert_eq!(fs::read(root.join("notes.txt")).unwrap(), b"working-C\n");
+    assert!(!has_stash(s), "{words:?}: clean pop --index drops stash");
+    s.private(root)
+        .git(["config", "--unset", "stash.index"])
+        .succeeds();
+}
+
+#[test]
+fn carried_conflict_hint_remedy_preserves_staged_version_when_git_keeps_stash() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        let stage_both = |s: &Scenario, root: &Path| {
+            again(s, root);
+            write(root, "notes.txt", b"staged-B\n");
+            private_add(s, root, "notes.txt");
+            write(root, "notes.txt", b"working-C\n");
+        };
+        for (words, detached) in [
+            (&["switch", "-m", "side"][..], false),
+            (&["checkout", "-m", "side^0"], true),
+        ] {
+            stage_both(s, &root);
+            let gits = s
+                .private(&root)
+                .git(["-c", "help.autocorrect=0"].iter().chain(words))
+                .run();
+            stage_both(s, &root);
+            let ours = s.git(["dupe"].iter().chain(words)).from(&root).run();
+            assert_eq!(ours.end, gits.end, "{words:?}: ours={ours:?} gits={gits:?}");
+            if gits.end != End::Code(0) {
+                // Earlier Git releases refuse `-m` with staged changes on the conflicting
+                // file; verify git-dupe matches Git's refusal and check unstaged conflicts.
+                assert_eq!(gits.end, End::Code(128), "{words:?}: {gits:?}");
+                assert_eq!(ours.stderr, gits.stderr, "{words:?}: {ours:?}");
+                again(s, &root);
+                let unstaged = hinted(s, &root, words, &MERGED_CHANGES);
+                assert_carried_hint(&unstaged.stderr, detached, words);
+                continue;
+            }
+
+            gits_then_one_hint(&ours, &gits, &MERGED_CHANGES);
+            assert_carried_hint(&ours.stderr, detached, words);
+            // From Git 2.55.0, Git keeps a stash entry holding `^2`; following the
+            // printed `reset --hard` + `stash pop --index` restores both versions intact.
+            verify_kept_stash_remedy(s, &root, words);
         }
     });
 }

@@ -858,7 +858,9 @@ fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
                 "'git dupe add <path>'",
                 "'git dupe stash drop'",
                 "'git dupe reset --hard'",
-                "'git dupe stash pop'",
+                "'git dupe stash pop --index'",
+                "'git dupe stash pop --no-index'",
+                "'git dupe stash apply --no-index'",
             ],
         ),
         (
@@ -867,7 +869,9 @@ fn each_hint_names_the_git_dupe_commands_and_the_plain_ones_project() {
                 "'git dupe add <path>'",
                 "'git dupe stash drop'",
                 "'git dupe reset --hard'",
-                "'git dupe stash pop'",
+                "'git dupe stash pop --index'",
+                "'git dupe stash pop --no-index'",
+                "'git dupe stash apply --no-index'",
             ],
         ),
         (
@@ -981,7 +985,9 @@ fn the_merged_changes_line_says_nothing_of_a_stash_entry_unconditioned() {
     for later in [
         "'git dupe stash drop'",
         "'git dupe reset --hard'",
-        "'git dupe stash pop'",
+        "'git dupe stash pop --index'",
+        "'git dupe stash pop --no-index'",
+        "'git dupe stash apply --no-index'",
     ] {
         assert!(line.find(later).unwrap() > conditioned, "{later}");
     }

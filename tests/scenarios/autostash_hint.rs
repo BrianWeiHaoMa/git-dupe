@@ -2,7 +2,8 @@
 //! conflicts (`Holds/G19`, `Holds/G18`, S12): the run exits 0, a stash entry keeps the
 //! changes, and the index holds unmerged entries, which such a run leaves no other way but
 //! under `--quit`, which `pull` lacks. One `hint:` follows Git's output, naming
-//! `git dupe add`, `git dupe stash drop`, `git dupe reset --hard`, and `git dupe stash pop`,
+//! `git dupe add`, `git dupe stash drop`, `git dupe reset --hard`, and
+//! `git dupe stash pop --index` (with `--no-index` pop and apply fallbacks),
 //! whether `--autostash` or the configuration asked for the autostash. A merge stopped by
 //! its own conflicts exits 1 and gets the line of a merge in progress, not this one, as does
 //! a pull stopped by its merge's conflicts; a stopped rebase, a pull's included, gets its own
@@ -22,37 +23,45 @@ use crate::harness::{
 };
 
 /// The commands the hint after an autostash that came back with conflicts names.
-const AUTOSTASH: [&[u8]; 4] = [
+const AUTOSTASH: [&[u8]; 6] = [
     b"'git dupe add <path>'",
     b"'git dupe stash drop'",
     b"'git dupe reset --hard'",
-    b"'git dupe stash pop'",
+    b"'git dupe stash pop --index'",
+    b"'git dupe stash pop --no-index'",
+    b"'git dupe stash apply --no-index'",
 ];
 
 /// The commands the hint after a paused `merge --no-commit --autostash` names.
-const MERGE_AUTOSTASH_PENDING: [&[u8]; 5] = [
+const MERGE_AUTOSTASH_PENDING: [&[u8]; 7] = [
+    b"'git dupe merge --quit'",
+    b"'git dupe stash list'",
+    b"when none needs keeping",
     b"'git dupe commit'",
     b"--allow-empty",
     b"'git dupe merge --abort'",
-    b"'git dupe merge --quit'",
     b"plain 'git stash pop' acts on the project's repository",
 ];
 
 /// The commands the hint after a paused `merge --squash --autostash` names (no `--abort`).
-const SQUASH_AUTOSTASH_PENDING: [&[u8]; 4] = [
+const SQUASH_AUTOSTASH_PENDING: [&[u8]; 6] = [
+    b"'git dupe merge --quit'",
+    b"'git dupe stash list'",
+    b"when none needs keeping",
     b"'git dupe commit'",
     b"--allow-empty",
-    b"'git dupe merge --quit'",
     b"plain 'git stash pop' acts on the project's repository",
 ];
 
 /// The commands the hint after a detaching `checkout -m` / `switch -m` with conflicts names.
-const DETACHED_CARRIED: [&[u8]; 6] = [
+const DETACHED_CARRIED: [&[u8]; 8] = [
     b"HEAD is now detached",
     b"'git dupe add <path>'",
     b"'git dupe stash drop'",
     b"'git dupe reset --hard'",
-    b"'git dupe stash pop'",
+    b"'git dupe stash pop --index'",
+    b"'git dupe stash pop --no-index'",
+    b"'git dupe stash apply --no-index'",
     b"'git dupe switch -c <new-branch-name>'",
 ];
 
@@ -558,7 +567,10 @@ fn detaching_checkout_merge_with_conflicts_prefers_conflict_hint_over_switch_das
             assert!(hint.find("'git dupe add <path>'").unwrap() < conditioned);
             assert!(hint.find("'git dupe stash drop'").unwrap() > conditioned);
             assert!(hint.find("'git dupe reset --hard'").unwrap() > conditioned);
-            assert!(hint.find("'git dupe stash pop'").unwrap() > conditioned);
+            assert!(hint.find("'git dupe stash pop --index'").unwrap() > conditioned);
+            assert!(hint.find("'git dupe stash pop --no-index'").unwrap() > conditioned);
+            assert!(hint.find("'git dupe stash apply --no-index'").unwrap() > conditioned);
+            assert!(!hint.contains("'git dupe stash pop'"), "{hint}");
 
             // Reset back to `main` for next spelling.
             s.private(&root).git(["reset", "-q", "--hard"]).succeeds();
@@ -621,5 +633,200 @@ fn detaching_checkout_merge_with_conflicts_prefers_conflict_hint_over_switch_das
             .strip_prefix(gits.stderr.as_slice())
             .unwrap_or_else(|| panic!("not Git's output first: {ours:?}"));
         assert!(!holds(trailing, b"hint: "), "{ours:?}");
+    });
+}
+
+#[test]
+fn paused_autostash_merge_hint_leads_with_quit_and_preserves_staged_version() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        for (mode, has_abort) in [("--no-commit", true), ("--squash", false)] {
+            s.private(&root)
+                .git(["reset", "-q", "--hard", "start"])
+                .succeeds();
+            s.private(&root).git(["stash", "clear"]).succeeds();
+            write(&root, "other.txt", b"staged-B\n");
+            private_add(s, &root, "other.txt");
+            write(&root, "other.txt", b"working-C\n");
+
+            let expected: &[&[u8]] = if has_abort {
+                &MERGE_AUTOSTASH_PENDING
+            } else {
+                &SQUASH_AUTOSTASH_PENDING
+            };
+            let paused = hinted(s, &root, &["merge", mode, "--autostash", "side"], expected);
+            assert_eq!(paused.end, End::Code(0), "{mode}: {paused:?}");
+            let stderr = String::from_utf8_lossy(&paused.stderr);
+            let hint = stderr.lines().last().unwrap();
+            let quit = hint.find("'git dupe merge --quit'").unwrap();
+            let qualified = hint.find("when none needs keeping").unwrap();
+            let commit = hint.find("'git dupe commit'").unwrap();
+            assert!(quit < qualified && qualified < commit, "{mode}: {hint}");
+            if has_abort {
+                assert!(hint.contains("clearing MERGE_HEAD"), "{hint}");
+                assert!(qualified < hint.find("'git dupe merge --abort'").unwrap());
+            } else {
+                assert!(!hint.contains("merge --abort"), "{mode}: {hint}");
+            }
+
+            // Following the printed `'git dupe merge --quit'` ends the merge (clearing
+            // `MERGE_HEAD` when present) and preserves `^2` in `stash list`.
+            dupe_succeeds(s, &root, &["merge", "--quit"]);
+            if has_abort {
+                let merge_head = s
+                    .private(&root)
+                    .git(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+                    .run();
+                assert_eq!(merge_head.end, End::Code(1), "MERGE_HEAD cleared");
+            }
+            assert_eq!(stashed(s, &root), 1, "{mode}");
+            let saved_staged = s
+                .private(&root)
+                .git(["show", "stash@{0}^2:other.txt"])
+                .succeeds();
+            assert_eq!(saved_staged.stdout, b"staged-B\n", "{mode}");
+            dupe_succeeds(s, &root, &["reset", "-q", "--hard"]);
+            dupe_succeeds(s, &root, &["stash", "pop", "--index", "-q"]);
+            let restored_staged = s.private(&root).git(["show", ":other.txt"]).succeeds();
+            assert_eq!(restored_staged.stdout, b"staged-B\n", "{mode}");
+            assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"working-C\n");
+            assert_eq!(stashed(s, &root), 0, "{mode}");
+        }
+    });
+}
+
+#[test]
+fn autostash_conflict_hint_remedy_preserves_staged_version_and_handles_index_conflict() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        // Set up staged `staged-B` + working `working-C` on `notes.txt`, pause a merge
+        // that takes `side`, then complete with `commit` so the autostash conflicts.
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        write(&root, "notes.txt", b"staged-B\n");
+        private_add(s, &root, "notes.txt");
+        write(&root, "notes.txt", b"working-C\n");
+        dupe_succeeds(
+            s,
+            &root,
+            &["merge", "--no-commit", "--autostash", "-Xtheirs", "side"],
+        );
+        let completed = hinted(s, &root, &["commit", "-m", "merged"], &AUTOSTASH);
+        assert_eq!(completed.end, End::Code(0), "{completed:?}");
+        assert!(!holds(&completed.stderr, b"'git dupe stash pop'"));
+        assert_eq!(stashed(s, &root), 1);
+
+        // On post-merge `HEAD`, restoring the index conflicts before applying any change:
+        // `stash pop --index` keeps the entry untouched; with `stash.index=true`, `stash
+        // apply --no-index` overrides `stash.index`, runs the working merge, and keeps it.
+        dupe_succeeds(s, &root, &["reset", "-q", "--hard"]);
+        let idx_conflict = s.git(["dupe", "stash", "pop", "--index"]).from(&root).run();
+        assert_ne!(idx_conflict.end, End::Code(0), "{idx_conflict:?}");
+        assert!(!unmerged(s, &root));
+        assert_eq!(stashed(s, &root), 1);
+        s.private(&root)
+            .git(["config", "stash.index", "true"])
+            .succeeds();
+        let apply_no_idx = s
+            .git(["dupe", "stash", "apply", "--no-index"])
+            .from(&root)
+            .run();
+        assert_ne!(apply_no_idx.end, End::Code(0), "{apply_no_idx:?}");
+        assert!(unmerged(s, &root));
+        assert_eq!(stashed(s, &root), 1);
+        let kept = s
+            .private(&root)
+            .git(["show", "stash@{0}^2:notes.txt"])
+            .succeeds();
+        assert_eq!(kept.stdout, b"staged-B\n");
+
+        // On the pre-merge base, `stash pop --index` restores both staged and working edits.
+        dupe_succeeds(s, &root, &["reset", "-q", "--hard", "start"]);
+        dupe_succeeds(s, &root, &["stash", "pop", "--index", "-q"]);
+        let index = s.private(&root).git(["show", ":notes.txt"]).succeeds();
+        assert_eq!(index.stdout, b"staged-B\n");
+        assert_eq!(fs::read(root.join("notes.txt")).unwrap(), b"working-C\n");
+        assert_eq!(stashed(s, &root), 0);
+
+        // With `stash.index=true` and no distinct staged version, an index-context conflict
+        // fails `pop --index` while `apply --no-index` merges keeping the entry and `pop
+        // --no-index` merges and drops it.
+        write(&root, "notes.txt", b"1\n2\n3\n4\n5\n");
+        private_add(s, &root, "notes.txt");
+        private_commit(s, &root);
+        write(&root, "notes.txt", b"1-stash\n2\n3\n4\n5\n");
+        private_add(s, &root, "notes.txt");
+        s.private(&root).git(["stash", "push", "-q"]).succeeds();
+        write(&root, "notes.txt", b"1\n2\n3-head\n4\n5\n");
+        private_add(s, &root, "notes.txt");
+        private_commit(s, &root);
+        let idx_fail = s.git(["dupe", "stash", "pop", "--index"]).from(&root).run();
+        assert_ne!(idx_fail.end, End::Code(0));
+        assert_eq!(stashed(s, &root), 1);
+        dupe_succeeds(s, &root, &["stash", "apply", "--no-index", "-q"]);
+        let merged = b"1-stash\n2\n3-head\n4\n5\n";
+        assert_eq!(fs::read(root.join("notes.txt")).unwrap(), merged);
+        assert_eq!(stashed(s, &root), 1);
+        dupe_succeeds(s, &root, &["reset", "-q", "--hard"]);
+        dupe_succeeds(s, &root, &["stash", "pop", "--no-index", "-q"]);
+        assert_eq!(fs::read(root.join("notes.txt")).unwrap(), merged);
+        assert_eq!(stashed(s, &root), 0);
+    });
+}
+
+#[test]
+fn partial_pop_index_conflict_unblocks_no_index_after_clearing() {
+    under_each_release(|s| {
+        let root = fixture(s);
+        // Stage an unrelated file (`other.txt`) and leave a conflicting working edit on
+        // `notes.txt`: `pop --index` leaves unmerged entries, so immediate `apply
+        // --no-index` refuses until the partial application is cleared.
+        s.private(&root)
+            .git(["reset", "-q", "--hard", "start"])
+            .succeeds();
+        write(&root, "other.txt", b"staged-other\n");
+        private_add(s, &root, "other.txt");
+        write(&root, "notes.txt", b"working-conflict\n");
+        let merged = hinted(
+            s,
+            &root,
+            &["merge", "--autostash", "--no-edit", "side"],
+            &AUTOSTASH,
+        );
+        assert_eq!(merged.end, End::Code(0), "{merged:?}");
+        assert!(holds(&merged.stderr, b"clearing any partial application"));
+        assert!(holds(
+            &merged.stderr,
+            b"'stash@{0}^2' is recovered or unneeded"
+        ));
+
+        dupe_succeeds(s, &root, &["reset", "-q", "--hard"]);
+        let partial = s.git(["dupe", "stash", "pop", "--index"]).from(&root).run();
+        assert_ne!(partial.end, End::Code(0));
+        assert!(unmerged(s, &root));
+        assert_eq!(stashed(s, &root), 1);
+        write(&root, "other.txt", b"untouched\n");
+        let blocked = s
+            .git(["dupe", "stash", "apply", "--no-index"])
+            .from(&root)
+            .run();
+        assert_ne!(blocked.end, End::Code(0), "{blocked:?}");
+        assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"untouched\n");
+        dupe_succeeds(s, &root, &["reset", "-q", "--hard"]);
+        assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"main\n");
+        let cleared = s
+            .git(["dupe", "stash", "apply", "--no-index"])
+            .from(&root)
+            .run();
+        assert_ne!(cleared.end, End::Code(0));
+        assert!(unmerged(s, &root));
+        assert_eq!(fs::read(root.join("other.txt")).unwrap(), b"staged-other\n");
+        assert_eq!(stashed(s, &root), 1);
+        let kept = s
+            .private(&root)
+            .git(["show", "stash@{0}^2:other.txt"])
+            .succeeds();
+        assert_eq!(kept.stdout, b"staged-other\n");
     });
 }

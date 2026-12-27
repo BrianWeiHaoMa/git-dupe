@@ -37,10 +37,19 @@ Every change a user of git-dupe would notice, newest first, in the form of
   abort (while a merge or rebase stands), or quit it, and refusing as unreadable when the
   autostash state cannot be read.
 - Passthrough hints now cover a paused merge with a pending autostash (`--no-commit` or
-  `--squash`), a completing `git dupe commit` whose reapplied autostash conflicts, and a
+  `--squash`, leading with `git dupe merge --quit` to save it in `git dupe stash list`
+  preserving any distinct staged version — noting cleared `MERGE_HEAD` while a merge
+  stands — before qualifying `git dupe commit` and `git dupe merge --abort` to when none
+  needs keeping), a completing `git dupe commit` whose reapplied autostash conflicts, and a
   `git dupe checkout -m` or `git dupe switch -m` (including prefixes of `--merge`) that
   detaches `HEAD` with carried conflicts (preferring conflict recovery and `git dupe
-  switch -c <new-branch-name>` once resolved over an immediate `git dupe switch -`).
+  switch -c <new-branch-name>` once resolved over an immediate `git dupe switch -`);
+  autostash and carried-change conflict hints now caution to recover or confirm unneeded
+  any distinct staged version in `stash@{0}^2` before `git dupe stash drop` and recommend
+  `git dupe stash pop --index` (with `git dupe stash pop --no-index` on a clean index or
+  after clearing any partial application when restoring the staged state conflicts and no
+  distinct staged version needs keeping, or `git dupe stash apply --no-index` to keep the
+  entry) instead of plain `git dupe stash pop`.
 - `git dupe add` (and `stage`) now confirms `--no-index`-ignored skipped-path exclusions
   and untracked form paths against one batched index-aware private `check-ignore` (with
   `advice.sparseIndexExpanded=false`) before dropping them, and drops skipped-path
