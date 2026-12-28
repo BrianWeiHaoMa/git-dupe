@@ -214,7 +214,7 @@ fn under_x_one_ignore_question_comes_before_clean_whatever_the_hidden_files() {
 /// `-X` (without `-x`) with a `with_tracked` ancestor, adds the one `:(top,literal).gitignore`
 /// listing only when `<root>/.gitignore` is absent on disk (`Holds/G22`, R4).
 #[test]
-fn bounded_listings_under_x_and_missing_root_gitignore_do_not_scale_with_hidden_files() {
+fn bounded_listings_under_x_and_missing_root_gitignore_do_not_grow_with_hidden_files() {
     under_each_release(|s| {
         for count in [5, (command_line_limit() / 150).min(200)] {
             let dir = s.dir().join(format!("bounded-{count}"));
