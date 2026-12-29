@@ -8,6 +8,8 @@ Every change a user of git-dupe would notice, newest first, in the form of
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Fixed
 
 - The published Unix pasted install command in `README.md`, `docs/install.md`, and
