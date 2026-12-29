@@ -39,6 +39,13 @@ Every change a user of git-dupe would notice, newest first, in the form of
   metacharacter `.gitdupe`-edit `git dupe mv` hints, and note unsetting
   `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` on the
   linked-worktree teardown `--literal-pathspecs` `add` forms (including step 2).
+- The steps before `git worktree remove` in `git-dupe(1)` (`WORKTREES`) and
+  `docs/questions.md` now say that a nested repository at or below a hidden path is
+  committed as only a link, so that `git dupe status` can be clean while the removal deletes
+  commits, branches, or stash entries that exist in that repository alone, and name
+  `git dupe ls-files --stage` to find each one; and they say to leave `HEAD` out of
+  `git dupe log HEAD --branches --tags --not --remotes` while the current private branch
+  has no commit.
 - Post-`locate` public Git runs now replace caller-relative `GIT_DIR` and `GIT_WORK_TREE`
   values with the absolute public Git directory and workspace root discovered at startup
   (keeping pre-`locate` resolution, absolute/empty values, relative `GIT_INDEX_FILE` on

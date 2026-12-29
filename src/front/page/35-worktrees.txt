@@ -79,6 +79,13 @@ a word. So before removing a linked worktree, in that worktree:
      confirmed private file holding *, ?, [, or leading :, use step 3's
      --literal-pathspecs form with those three pathspec variables unset,
      with -f for !! and without -f for ??), and run git dupe commit.
+     A nested repository at or below a hidden path is committed as only a
+     link to its commit: once that link is current, this status is clean
+     whatever commits, branches, or stash entries exist in that
+     repository alone, and git worktree remove deletes them. From the
+     root, git dupe ls-files --stage lists each link with mode 160000:
+     save what each one alone holds from inside it, by a push for
+     instance.
   3. A warning that a path stands here and is hidden by another worktree
      alone names a path that git dupe status does not list, because this
      worktree does not hide it: run git dupe add <path> (with -f where
@@ -118,17 +125,18 @@ a word. So before removing a linked worktree, in that worktree:
      empty.
   5. git dupe fetch --all --prune, then git dupe log HEAD --branches
      --tags --not --remotes, lists the commits no remote-tracking branch
-     holds, on HEAD, a branch, or a tag. git dupe push origin <branch>
-     sends a branch. git dupe push origin HEAD:refs/heads/<name>, or
-     <tag>~0:refs/heads/<name>, sends the commit HEAD or a tag names to a
-     branch of a name no branch or tag there has: so go a detached HEAD,
-     a tag, and, attached from another worktree's private repository,
-     where Git refuses by default a push to the branch that worktree has
-     checked out, this branch, which git dupe merge <name>, run in that
-     worktree, takes. Also run public git status --short -uall to catch
-     any non-ignored untracked file that public
-     status.showUntrackedFiles=no would otherwise hide from git worktree
-     remove.
+     holds, on HEAD, a branch, or a tag. While the current private branch
+     has no commit, Git refuses HEAD there: leave it out. git dupe push
+     origin <branch> sends a branch. git dupe push origin
+     HEAD:refs/heads/<name>, or <tag>~0:refs/heads/<name>, sends the
+     commit HEAD or a tag names to a branch of a name no branch or tag
+     there has: so go a detached HEAD, a tag, and, attached from another
+     worktree's private repository, where Git refuses by default a push
+     to the branch that worktree has checked out, this branch, which git
+     dupe merge <name>, run in that worktree, takes. Also run public git
+     status --short -uall to catch any non-ignored untracked file that
+     public status.showUntrackedFiles=no would otherwise hide from git
+     worktree remove.
 
 git dupe detach without --force refuses while a change is staged, a tracked
 file is modified, a private merge or rebase holds an unapplied autostash, or a

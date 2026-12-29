@@ -69,6 +69,8 @@ fn published_docs_carry_the_literal_recipes() {
         "lists what no commit holds under the hidden paths",
         "commit any wanted staged index version first (`git dupe commit`) before staging working-tree edits (so an `MM` entry keeps both versions as separate commits)",
         "for a confirmed private file holding `*`, `?`, `[`, or leading `:`, use the `--literal-pathspecs` form below with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset, with `-f` for `!!` and without `-f` for `??`",
+        "A nested repository at or below a hidden path is committed as only a link to its commit: once that link is current, this status is clean whatever commits, branches, or stash entries exist in that repository alone, and `git worktree remove` deletes them. From the root, `git dupe ls-files --stage` lists each link with mode `160000`: save what each one alone holds from inside it, by a push for instance.",
+        "(without `HEAD` while the current private branch has no commit, because Git refuses it then)",
         "after adopting a directory repeat `git dupe status --short -uall`",
         "`git dupe add -f -- <path>`",
         "with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS` unset, `git --literal-pathspecs dupe git add -f -- <path>`",

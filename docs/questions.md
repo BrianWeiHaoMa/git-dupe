@@ -46,7 +46,12 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   private file holding `*`, `?`, `[`, or leading `:`, use the `--literal-pathspecs` form
   below with `GIT_ICASE_PATHSPECS`, `GIT_GLOB_PATHSPECS`, and `GIT_NOGLOB_PATHSPECS`
   unset, with `-f` for `!!` and without `-f` for `??`) and run
-  `git dupe commit`. A warning that a path stands here and is hidden by another worktree
+  `git dupe commit`. A nested repository at or below a hidden path is committed as only a
+  link to its commit: once that link is current, this status is clean whatever commits,
+  branches, or stash entries exist in that repository alone, and `git worktree remove`
+  deletes them. From the root, `git dupe ls-files --stage` lists each link with mode
+  `160000`: save what each one alone holds from inside it, by a push for instance.
+  A warning that a path stands here and is hidden by another worktree
   alone names a path that status does not list: run `git dupe add <path>` (with `-f` where
   Git says the project ignores it), and after adopting a directory repeat
   `git dupe status --short -uall` (since `git dupe add <dir>` exits 0 without naming
@@ -77,7 +82,8 @@ alone, and [What it is for](use-cases.md) the uses it was made for.
   `git dupe commit -a` where unstaged tracked changes remain, until `git dupe stash list`
   is empty.
   `git dupe fetch --all --prune`, then
-  `git dupe log HEAD --branches --tags --not --remotes`, lists the commits no
+  `git dupe log HEAD --branches --tags --not --remotes` (without `HEAD` while the current
+  private branch has no commit, because Git refuses it then), lists the commits no
   remote-tracking branch holds: `git dupe push origin <branch>` sends a branch, and
   `git dupe push origin HEAD:refs/heads/<name>`, or `<tag>~0:refs/heads/<name>`, the commit
   `HEAD` or a tag names, to a branch of a name no branch or tag there has; attached from

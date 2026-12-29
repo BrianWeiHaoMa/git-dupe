@@ -192,5 +192,6 @@ mod worktree_regions;
 mod worktree_runs;
 mod worktree_stale_regions;
 mod worktree_teardown;
+mod worktree_teardown_nested;
 mod worktree_teardown_recovery;
 mod worktrees;
